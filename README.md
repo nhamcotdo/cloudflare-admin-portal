@@ -16,6 +16,32 @@ bun dev
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
+## User Administration CLI Scripts
+
+Since authentication is secure and local, user account creation and password resets must be executed directly on the server via terminal CLI scripts:
+
+### 1. Create a New User
+To register a new user account:
+```bash
+node scripts/create-user.js <username> <password>
+```
+Example:
+```bash
+node scripts/create-user.js admin password@@123
+```
+
+### 2. Reset User Password
+If a user forgets their password, reset it using the recovery script:
+```bash
+node scripts/reset-password.js <username> <new-password>
+```
+Example:
+```bash
+node scripts/reset-password.js admin new_secure_password@@321
+```
+
+---
+
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
