@@ -313,7 +313,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Header */}
-        <header className="hidden md:flex items-center justify-between px-8 py-5 bg-zinc-900/40 border-b border-zinc-800/80 backdrop-blur-md">
+        <header className="hidden md:flex items-center justify-between px-8 py-5 bg-zinc-900/40 border-b border-zinc-800/80 backdrop-blur-md relative z-20">
           <div>
             <h1 className="text-lg font-bold text-zinc-100 tracking-tight">
               {pathname === '/' && 'Zones Dashboard'}
@@ -342,10 +342,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               {tokenDropdownOpen && (
                 <>
                   <div 
-                    className="fixed inset-0 z-30" 
+                    className="fixed inset-0 z-40" 
                     onClick={() => setTokenDropdownOpen(false)} 
                   />
-                  <div className="absolute right-0 mt-2 w-56 bg-zinc-900 border border-zinc-850 rounded-xl shadow-2xl z-40 p-2 overflow-hidden">
+                  <div className="absolute right-0 mt-2 w-56 bg-zinc-900 border border-zinc-850 rounded-xl shadow-2xl z-50 p-2 overflow-hidden">
                     <div className="px-3 py-2 text-xs font-bold text-zinc-500 uppercase tracking-wider">
                       Switch Cloudflare Token
                     </div>

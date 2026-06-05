@@ -215,73 +215,72 @@ export default function DashboardPage() {
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="flex flex-col gap-3.5">
           {filteredZones.map((zone) => (
             <div 
               key={zone.id}
-              className="bg-zinc-900 border border-zinc-850 hover:border-zinc-700 rounded-2xl p-6 transition-all duration-200 flex flex-col justify-between gap-6 group relative overflow-hidden"
+              className="bg-zinc-900/60 border border-zinc-850 hover:border-zinc-750/80 rounded-2xl p-5 transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-5 group relative overflow-hidden"
             >
-              <div className="absolute right-0 top-0 translate-x-1/3 -translate-y-1/3 w-32 h-32 bg-orange-500/5 rounded-full blur-2xl opacity-0 group-hover:opacity-100 transition-opacity" />
+              <div className="absolute right-0 top-0 translate-x-1/3 -translate-y-1/3 w-32 h-32 bg-orange-500/5 rounded-full blur-2xl opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" />
               
-              <div className="flex flex-col gap-4">
-                {/* Name & Status */}
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="bg-orange-500/10 p-2.5 rounded-xl border border-orange-500/20 text-orange-500">
-                      <Globe className="w-5 h-5" />
-                    </div>
-                    <span className="font-bold text-zinc-200 truncate text-base group-hover:text-orange-500 transition-colors">
+              <div className="flex items-center gap-4 min-w-0 flex-1">
+                <div className="bg-orange-500/10 p-3 rounded-xl border border-orange-500/20 text-orange-500 shrink-0">
+                  <Globe className="w-5.5 h-5.5" />
+                </div>
+                
+                <div className="min-w-0 flex-1 grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {/* Name and Status */}
+                  <div className="flex flex-col gap-1 min-w-0 justify-center">
+                    <span className="font-bold text-zinc-100 truncate text-base group-hover:text-orange-500 transition-colors">
                       {zone.name}
                     </span>
-                  </div>
-                  
-                  <span className={`text-[10px] font-bold tracking-wider uppercase px-2 py-0.5 rounded-full border ${
-                    zone.status === 'active'
-                      ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
-                      : 'bg-yellow-500/10 border-yellow-500/20 text-yellow-400'
-                  }`}>
-                    {zone.status}
-                  </span>
-                </div>
-
-                <hr className="border-zinc-850" />
-
-                {/* Info details */}
-                <div className="flex flex-col gap-2 text-xs text-zinc-400">
-                  <div className="flex items-center gap-2">
-                    <Key className="w-3.5 h-3.5 text-zinc-500" />
-                    <span className="truncate text-zinc-400">
-                      Token: <span className="font-semibold text-zinc-300">{zone.tokenLabel || 'Default'}</span>
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Server className="w-3.5 h-3.5 text-zinc-500" />
-                    <span className="truncate">Type: {zone.type === 'full' ? 'Full DNS Setup' : 'CNAME Setup'}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Calendar className="w-3.5 h-3.5 text-zinc-500" />
-                    <span>Added {new Date(zone.created_on).toLocaleDateString()}</span>
-                  </div>
-                  <div className="flex items-start gap-2 mt-1">
-                    <Lock className="w-3.5 h-3.5 text-zinc-500 mt-0.5" />
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-[10px] text-zinc-500 font-bold uppercase tracking-wider">Cloudflare NS</span>
-                      <span className="font-mono text-[10px] text-zinc-400 break-all leading-tight">
-                        {zone.name_servers?.slice(0, 2).join(', ') || 'N/A'}
+                    <div className="flex items-center gap-2">
+                      <span className={`text-[9px] font-bold tracking-wider uppercase px-2 py-0.5 rounded-full border ${
+                        zone.status === 'active'
+                          ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+                          : 'bg-yellow-500/10 border-yellow-500/20 text-yellow-400'
+                      }`}>
+                        {zone.status}
+                      </span>
+                      <span className="text-[11px] text-zinc-500 font-medium">
+                        {zone.type === 'full' ? 'Full DNS Setup' : 'CNAME Setup'}
                       </span>
                     </div>
+                  </div>
+
+                  {/* Token Info */}
+                  <div className="flex flex-col justify-center text-xs text-zinc-400 gap-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <Key className="w-3.5 h-3.5 text-zinc-500" />
+                      <span className="truncate">
+                        Token: <span className="font-semibold text-zinc-300">{zone.tokenLabel || 'Default'}</span>
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-zinc-500 font-medium">
+                      Added {new Date(zone.created_on).toLocaleDateString()}
+                    </div>
+                  </div>
+
+                  {/* Name Servers */}
+                  <div className="hidden md:flex flex-col justify-center text-xs text-zinc-400 gap-1 min-w-0">
+                    <span className="text-[9px] text-zinc-500 font-bold uppercase tracking-wider">Cloudflare NS</span>
+                    <span className="font-mono text-[10px] text-zinc-400 truncate">
+                      {zone.name_servers?.slice(0, 2).join(', ') || 'N/A'}
+                    </span>
                   </div>
                 </div>
               </div>
 
-              {/* Action */}
-              <Link 
-                href={`/zones/${zone.id}`}
-                className="w-full flex items-center justify-center gap-2 bg-zinc-950 border border-zinc-800 hover:border-orange-500/50 hover:bg-orange-500/10 hover:text-orange-500 text-zinc-300 font-semibold px-4 py-2.5 rounded-xl text-xs transition-all duration-200 cursor-pointer"
-              >
-                <span>Manage Domain</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
+              {/* Action Button */}
+              <div className="shrink-0 flex items-center justify-end">
+                <Link 
+                  href={`/zones/${zone.id}`}
+                  className="flex items-center gap-2 bg-zinc-950 border border-zinc-800 hover:border-orange-500/50 hover:bg-orange-500/10 hover:text-orange-500 text-zinc-350 font-semibold px-4.5 py-2.5 rounded-xl text-xs transition-all duration-200 cursor-pointer w-full sm:w-auto text-center justify-center"
+                >
+                  <span>Manage Domain</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
             </div>
           ))}
         </div>
