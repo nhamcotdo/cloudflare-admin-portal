@@ -1,0 +1,1240 @@
+'use client';
+
+import React, { useState, useEffect, useCallback, use } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useToken } from '@/context/TokenContext';
+import { 
+  Globe, 
+  Server, 
+  Settings, 
+  Shield, 
+  Activity, 
+  RefreshCw, 
+  Trash2, 
+  Plus, 
+  Edit2, 
+  AlertTriangle, 
+  CheckCircle,
+  AlertCircle,
+  Loader2, 
+  ArrowLeft,
+  X,
+  Lock,
+  Unlock,
+  Sliders,
+  Sparkles,
+  Play,
+  Zap
+} from 'lucide-react';
+
+interface ZoneInfo {
+  id: string;
+  name: string;
+  status: string;
+  paused: boolean;
+  type: string;
+  development_mode: number;
+  name_servers: string[];
+  original_name_servers: string[];
+}
+
+interface DnsRecord {
+  id: string;
+  type: string;
+  name: string;
+  content: string;
+  ttl: number;
+  proxied: boolean;
+}
+
+interface CloudflareRule {
+  id: string;
+  expression: string;
+  action: string;
+  enabled: boolean;
+  description?: string;
+  action_parameters?: any;
+}
+
+interface RulesetData {
+  id: string;
+  rules: CloudflareRule[];
+}
+
+export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: string }> }) {
+  const resolvedParams = use(params);
+  const zoneId = resolvedParams.zoneId;
+
+  const router = useRouter();
+  const { activeToken } = useToken();
+
+  const [activeTab, setActiveTab] = useState<'overview' | 'dns' | 'cache' | 'rules'>('overview');
+
+  // Loading & Error states
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  
+  // Data states
+  const [zone, setZone] = useState<ZoneInfo | null>(null);
+  const [dnsRecords, setDnsRecords] = useState<DnsRecord[]>([]);
+  const [cacheRules, setCacheRules] = useState<CloudflareRule[]>([]);
+  const [securityRules, setSecurityRules] = useState<CloudflareRule[]>([]);
+  
+  // Cache Settings
+  const [devMode, setDevMode] = useState<'on' | 'off'>('off');
+  const [devModeLoading, setDevModeLoading] = useState(false);
+  const [purgeInput, setPurgeInput] = useState('');
+  const [isPurging, setIsPurging] = useState(false);
+  
+  // Success / Info notifications
+  const [successMsg, setSuccessMsg] = useState('');
+
+  // DNS Record Modal State
+  const [dnsModalOpen, setDnsModalOpen] = useState(false);
+  const [editingDns, setEditingDns] = useState<DnsRecord | null>(null);
+  const [dnsType, setDnsType] = useState('A');
+  const [dnsName, setDnsName] = useState('');
+  const [dnsContent, setDnsContent] = useState('');
+  const [dnsProxied, setDnsProxied] = useState(true);
+  const [dnsTtl, setDnsTtl] = useState(1); // 1 = Auto
+  const [dnsActionLoading, setDnsActionLoading] = useState(false);
+  const [dnsSearch, setDnsSearch] = useState('');
+
+  // Rule Modal State
+  const [ruleModalOpen, setRuleModalOpen] = useState(false);
+  const [rulePhase, setRulePhase] = useState<'http_request_cache_settings' | 'http_request_firewall_custom'>('http_request_cache_settings');
+  const [editingRule, setEditingRule] = useState<CloudflareRule | null>(null);
+  const [ruleExpr, setRuleExpr] = useState('');
+  const [ruleDesc, setRuleDesc] = useState('');
+  const [ruleAction, setRuleAction] = useState('block');
+  const [ruleEnabled, setRuleEnabled] = useState(true);
+  const [ruleCacheAction, setRuleCacheAction] = useState<boolean>(true); // true = cache, false = bypass
+  const [ruleActionLoading, setRuleActionLoading] = useState(false);
+
+  // Trigger brief success notification
+  const notifySuccess = (msg: string) => {
+    setSuccessMsg(msg);
+    setTimeout(() => setSuccessMsg(''), 4000);
+  };
+
+  // Fetch Zone metadata
+  const fetchZoneData = useCallback(async () => {
+    try {
+      const res = await fetch('/api/cf/zones');
+      if (!res.ok) throw new Error('Failed to fetch zones list');
+      const data: ZoneInfo[] = await res.json();
+      const match = data.find((z) => z.id === zoneId);
+      if (!match) throw new Error('Zone not found in your account');
+      setZone(match);
+    } catch (err: any) {
+      setError(err.message || 'Failed to load domain');
+    }
+  }, [zoneId]);
+
+  // Fetch DNS Records
+  const fetchDnsRecords = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/dns`);
+      if (!res.ok) throw new Error('Failed to fetch DNS records');
+      const data = await res.json();
+      setDnsRecords(data);
+    } catch (err: any) {
+      setError(err.message || 'Failed to load DNS records');
+    }
+  }, [zoneId]);
+
+  // Fetch Development Mode setting
+  const fetchCacheSettings = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/cache`);
+      if (!res.ok) throw new Error('Failed to fetch cache settings');
+      const data = await res.json();
+      if (data.development_mode && data.development_mode.value) {
+        setDevMode(data.development_mode.value);
+      }
+    } catch (err: any) {
+      setError(err.message || 'Failed to load Cache configurations');
+    }
+  }, [zoneId]);
+
+  // Fetch Cache and WAF Rulesets
+  const fetchRulesets = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/rulesets`);
+      if (!res.ok) throw new Error('Failed to fetch rulesets');
+      const data = await res.json();
+      
+      setCacheRules(data.cacheRuleset?.rules || []);
+      setSecurityRules(data.securityRuleset?.rules || []);
+    } catch (err: any) {
+      setError(err.message || 'Failed to load Cache/Security Rules');
+    }
+  }, [zoneId]);
+
+  // Initialize and load everything
+  const loadAllData = useCallback(async () => {
+    if (!activeToken) return;
+    setLoading(true);
+    setError('');
+    
+    await Promise.all([
+      fetchZoneData(),
+      fetchDnsRecords(),
+      fetchCacheSettings(),
+      fetchRulesets()
+    ]);
+    
+    setLoading(false);
+  }, [activeToken, fetchZoneData, fetchDnsRecords, fetchCacheSettings, fetchRulesets]);
+
+  useEffect(() => {
+    loadAllData();
+  }, [loadAllData]);
+
+  // Toggle Development Mode
+  const handleToggleDevMode = async () => {
+    setDevModeLoading(true);
+    const newValue = devMode === 'on' ? 'off' : 'on';
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/cache`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'toggle_dev_mode', value: newValue }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update Development Mode');
+      setDevMode(newValue);
+      notifySuccess(`Development Mode is now toggled ${newValue.toUpperCase()}`);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setDevModeLoading(false);
+    }
+  };
+
+  // Cache Purging Actions
+  const handlePurge = async (purgeEverything: boolean) => {
+    setIsPurging(true);
+    setError('');
+    
+    const body: any = { action: 'purge' };
+    if (purgeEverything) {
+      body.purge_everything = true;
+    } else {
+      const files = purgeInput.split('\n').map((u) => u.trim()).filter((u) => u.length > 0);
+      if (files.length === 0) {
+        setError('Please list at least one URL to purge.');
+        setIsPurging(false);
+        return;
+      }
+      body.files = files;
+    }
+
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/cache`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Purge failed');
+      
+      notifySuccess(purgeEverything ? 'Cache Purged Completely!' : 'URLs Purged Successfully!');
+      setPurgeInput('');
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setIsPurging(false);
+    }
+  };
+
+  // DNS CRUD Submissions
+  const handleDnsSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dnsName || !dnsContent) {
+      setError('Name and Content are required');
+      return;
+    }
+
+    setDnsActionLoading(true);
+    setError('');
+
+    const isEdit = !!editingDns;
+    const url = `/api/cf/zones/${zoneId}/dns`;
+    const method = isEdit ? 'PUT' : 'POST';
+    const body = {
+      id: editingDns?.id,
+      type: dnsType,
+      name: dnsName,
+      content: dnsContent,
+      ttl: Number(dnsTtl),
+      proxied: dnsProxied,
+    };
+
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      
+      if (!res.ok) throw new Error(data.error || 'DNS Operation failed');
+
+      notifySuccess(isEdit ? 'DNS record updated' : 'DNS record created successfully');
+      setDnsModalOpen(false);
+      fetchDnsRecords();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setDnsActionLoading(false);
+    }
+  };
+
+  const handleDnsDelete = async (id: string) => {
+    if (!confirm('Are you sure you want to delete this DNS record?')) return;
+    setError('');
+
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/dns?id=${id}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to delete DNS record');
+
+      notifySuccess('DNS record deleted');
+      fetchDnsRecords();
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  const openDnsModal = (record: DnsRecord | null = null) => {
+    setError('');
+    if (record) {
+      setEditingDns(record);
+      setDnsType(record.type);
+      setDnsName(record.name);
+      setDnsContent(record.content);
+      setDnsProxied(record.proxied);
+      setDnsTtl(record.ttl);
+    } else {
+      setEditingDns(null);
+      setDnsType('A');
+      setDnsName('');
+      setDnsContent('');
+      setDnsProxied(true);
+      setDnsTtl(1);
+    }
+    setDnsModalOpen(true);
+  };
+
+  // Rule (Cache/Security) Submissions
+  const handleRuleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ruleExpr) {
+      setError('Rule Expression is required');
+      return;
+    }
+
+    setRuleActionLoading(true);
+    setError('');
+
+    const isEdit = !!editingRule;
+    
+    // Construct the rule payload
+    const ruleData: any = {
+      expression: ruleExpr,
+      action: rulePhase === 'http_request_cache_settings' ? 'set_cache_settings' : ruleAction,
+      enabled: ruleEnabled,
+      description: ruleDesc,
+    };
+
+    // Include Cache parameters if cache rule
+    if (rulePhase === 'http_request_cache_settings') {
+      ruleData.action_parameters = {
+        cache: ruleCacheAction,
+      };
+    }
+
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/rulesets`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phase: rulePhase,
+          action: isEdit ? 'edit' : 'add',
+          ruleId: editingRule?.id,
+          ruleData,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Rule deploy failed');
+
+      notifySuccess(isEdit ? 'Rule updated successfully' : 'Rule created and deployed');
+      setRuleModalOpen(false);
+      fetchRulesets();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setRuleActionLoading(false);
+    }
+  };
+
+  const handleRuleDelete = async (phase: any, id: string) => {
+    if (!confirm('Are you sure you want to delete this rule?')) return;
+    setError('');
+
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/rulesets`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phase,
+          action: 'delete',
+          ruleId: id,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to delete rule');
+
+      notifySuccess('Rule deleted and ruleset updated');
+      fetchRulesets();
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  const openRuleModal = (
+    phase: 'http_request_cache_settings' | 'http_request_firewall_custom',
+    rule: CloudflareRule | null = null
+  ) => {
+    setError('');
+    setRulePhase(phase);
+    
+    if (rule) {
+      setEditingRule(rule);
+      setRuleExpr(rule.expression);
+      setRuleDesc(rule.description || '');
+      setRuleAction(rule.action);
+      setRuleEnabled(rule.enabled);
+      setRuleCacheAction(rule.action_parameters?.cache !== false);
+    } else {
+      setEditingRule(null);
+      setRuleExpr('');
+      setRuleDesc('');
+      setRuleAction(phase === 'http_request_cache_settings' ? 'set_cache_settings' : 'block');
+      setRuleEnabled(true);
+      setRuleCacheAction(true);
+    }
+    setRuleModalOpen(true);
+  };
+
+  // Filter DNS
+  const filteredDns = dnsRecords.filter((r) => 
+    r.name.toLowerCase().includes(dnsSearch.toLowerCase()) ||
+    r.content.toLowerCase().includes(dnsSearch.toLowerCase()) ||
+    r.type.toLowerCase().includes(dnsSearch.toLowerCase())
+  );
+
+  if (!activeToken) {
+    router.push('/');
+    return null;
+  }
+
+  return (
+    <div className="max-w-6xl mx-auto flex flex-col gap-6 animate-fade-in relative pb-12">
+      {/* Success Notification Banner */}
+      {successMsg && (
+        <div className="fixed top-4 right-4 z-50 flex items-center gap-2.5 bg-emerald-500 text-white px-4 py-3 rounded-xl shadow-2xl animate-bounce">
+          <CheckCircle className="w-5 h-5 shrink-0" />
+          <span className="text-sm font-semibold">{successMsg}</span>
+        </div>
+      )}
+
+      {/* Back button and page title */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <Link 
+            href="/" 
+            className="p-2.5 bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 rounded-xl text-zinc-400 hover:text-zinc-100 transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </Link>
+          {zone && (
+            <div>
+              <div className="flex items-center gap-2.5">
+                <h2 className="text-2xl font-bold text-zinc-100 tracking-tight">{zone.name}</h2>
+                <span className={`text-[10px] font-bold tracking-wider uppercase px-2 py-0.5 rounded-full border ${
+                  zone.status === 'active' 
+                    ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400' 
+                    : 'bg-yellow-500/10 border-yellow-500/20 text-yellow-400'
+                }`}>
+                  {zone.status}
+                </span>
+              </div>
+              <p className="text-xs text-zinc-500 font-mono mt-0.5">ID: {zone.id}</p>
+            </div>
+          )}
+        </div>
+
+        <button
+          onClick={loadAllData}
+          disabled={loading}
+          className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 text-zinc-300 px-4 py-2 rounded-xl text-xs font-semibold transition-all disabled:opacity-50 cursor-pointer self-start sm:self-auto"
+        >
+          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+          <span>Refresh Details</span>
+        </button>
+      </div>
+
+      {/* Global Errors Banner */}
+      {error && (
+        <div className="flex items-start gap-3 bg-rose-500/10 border border-rose-500/20 text-rose-500 p-4 rounded-xl">
+          <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+          <div className="flex flex-col gap-0.5">
+            <span className="font-semibold text-sm">Action Error</span>
+            <span className="text-xs text-rose-400 break-all">{error}</span>
+          </div>
+          <button onClick={() => setError('')} className="ml-auto text-zinc-500 hover:text-rose-500">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Main Tab Links */}
+      <div className="flex border-b border-zinc-800 gap-1 overflow-x-auto pb-px">
+        {[
+          { id: 'overview', label: 'Overview', icon: Globe },
+          { id: 'dns', label: 'DNS Manager', icon: Server },
+          { id: 'cache', label: 'Cache Control', icon: Settings },
+          { id: 'rules', label: 'Rules & WAF', icon: Shield },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              onClick={() => {
+                setError('');
+                setActiveTab(tab.id as any);
+              }}
+              className={`flex items-center gap-2 px-5 py-3 border-b-2 font-medium text-sm transition-all whitespace-nowrap cursor-pointer ${
+                active
+                  ? 'border-orange-500 text-orange-500'
+                  : 'border-transparent text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TABS CONTENT PANELS */}
+      {loading ? (
+        <div className="py-32 flex flex-col items-center justify-center gap-3 text-zinc-500 bg-zinc-900/10 border border-zinc-850 rounded-2xl">
+          <Loader2 className="w-8 h-8 animate-spin text-orange-500" />
+          <span className="text-sm">Fetching zone details...</span>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-6 animate-fade-in">
+          {/* TAB 1: OVERVIEW */}
+          {activeTab === 'overview' && zone && (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              {/* Domain Metadata Info */}
+              <div className="lg:col-span-2 bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-6">
+                <h3 className="text-base font-bold text-zinc-200 flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-orange-500" />
+                  <span>Domain Properties</span>
+                </h3>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 text-sm">
+                  <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-850 flex flex-col gap-1">
+                    <span className="text-xs text-zinc-500 font-bold uppercase tracking-wider">Setup Type</span>
+                    <span className="font-semibold text-zinc-300">
+                      {zone.type === 'full' ? 'Full Setup (Authoritative DNS)' : 'CNAME Setup (Partial DNS)'}
+                    </span>
+                  </div>
+                  
+                  <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-850 flex flex-col gap-1">
+                    <span className="text-xs text-zinc-500 font-bold uppercase tracking-wider">Status</span>
+                    <span className="font-semibold text-zinc-300 capitalize">{zone.status}</span>
+                  </div>
+
+                  <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-850 flex flex-col gap-1">
+                    <span className="text-xs text-zinc-500 font-bold uppercase tracking-wider">Proxy Status</span>
+                    <span className="font-semibold text-zinc-300">
+                      {zone.paused ? '⏸️ Cloudflare Disabled (DNS Only)' : '🧡 Proxied & Secured'}
+                    </span>
+                  </div>
+
+                  <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-850 flex flex-col gap-1">
+                    <span className="text-xs text-zinc-500 font-bold uppercase tracking-wider">Development Mode</span>
+                    <span className="font-semibold text-zinc-300 uppercase">
+                      {devMode === 'on' ? 'Enabled' : 'Disabled'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-3">
+                  <span className="text-xs text-zinc-500 font-bold uppercase tracking-wider px-1">Original Name Servers</span>
+                  <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-850">
+                    <ul className="font-mono text-xs text-zinc-400 flex flex-col gap-1">
+                      {zone.original_name_servers?.map((ns, idx) => (
+                        <li key={idx} className="truncate">• {ns}</li>
+                      )) || <li className="text-zinc-600">None</li>}
+                    </ul>
+                  </div>
+                </div>
+              </div>
+
+              {/* Nameservers card */}
+              <div className="lg:col-span-1 bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-5">
+                <h3 className="text-base font-bold text-zinc-200 flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-orange-500" />
+                  <span>Cloudflare Nameservers</span>
+                </h3>
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  Your domain must point to these primary nameservers in your registrar panel to enable proxy caching and custom security features.
+                </p>
+
+                <div className="flex flex-col gap-2 font-mono text-xs">
+                  {zone.name_servers?.map((ns) => (
+                    <div 
+                      key={ns}
+                      className="bg-zinc-950 border border-zinc-850 px-4 py-3 rounded-xl flex items-center justify-between text-zinc-300 font-bold"
+                    >
+                      <span className="truncate">{ns}</span>
+                    </div>
+                  )) || (
+                    <div className="text-center py-6 text-zinc-600 border border-dashed border-zinc-800 rounded-xl">
+                      Nameservers not loaded
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: DNS MANAGER */}
+          {activeTab === 'dns' && (
+            <div className="bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-6">
+              <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4">
+                <div className="relative flex-1 max-w-md">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500 text-xs">🔍</span>
+                  <input
+                    type="text"
+                    placeholder="Search DNS records..."
+                    value={dnsSearch}
+                    onChange={(e) => setDnsSearch(e.target.value)}
+                    className="w-full bg-zinc-950 border border-zinc-850 pl-8 pr-4 py-2 rounded-xl text-xs focus:outline-none focus:border-orange-500 transition-colors"
+                  />
+                </div>
+
+                <button
+                  onClick={() => openDnsModal()}
+                  className="flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white font-semibold px-4 py-2 rounded-xl text-xs transition-colors cursor-pointer self-start sm:self-auto"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Record</span>
+                </button>
+              </div>
+
+              {/* DNS Table */}
+              <div className="overflow-x-auto border border-zinc-850 rounded-xl">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-zinc-950 text-zinc-400 font-bold border-b border-zinc-850">
+                      <th className="p-4 w-20">Type</th>
+                      <th className="p-4">Name</th>
+                      <th className="p-4 max-w-xs md:max-w-sm truncate">Value</th>
+                      <th className="p-4 w-24">TTL</th>
+                      <th className="p-4 w-28 text-center">Proxy</th>
+                      <th className="p-4 w-24 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-850 bg-zinc-900/25">
+                    {filteredDns.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="p-8 text-center text-zinc-500">
+                          No DNS records found.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredDns.map((record) => (
+                        <tr key={record.id} className="hover:bg-zinc-800/10 transition-colors">
+                          <td className="p-4 font-bold">
+                            <span className="bg-zinc-800 text-zinc-300 px-2 py-0.5 rounded font-mono">
+                              {record.type}
+                            </span>
+                          </td>
+                          <td className="p-4 font-semibold text-zinc-200">{record.name}</td>
+                          <td className="p-4 font-mono text-zinc-400 break-all max-w-xs">{record.content}</td>
+                          <td className="p-4 text-zinc-400">{record.ttl === 1 ? 'Auto' : `${record.ttl}s`}</td>
+                          <td className="p-4">
+                            <div className="flex items-center justify-center">
+                              {record.proxied ? (
+                                <span className="bg-orange-500/10 border border-orange-500/20 text-orange-500 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
+                                  <Zap className="w-3 h-3 fill-orange-500" />
+                                  <span>Proxied</span>
+                                </span>
+                              ) : (
+                                <span className="bg-zinc-800 text-zinc-500 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
+                                  <Sliders className="w-3 h-3" />
+                                  <span>DNS Only</span>
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="p-4">
+                            <div className="flex items-center justify-end gap-1">
+                              <button
+                                onClick={() => openDnsModal(record)}
+                                className="p-2 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer"
+                                title="Edit record"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => handleDnsDelete(record.id)}
+                                className="p-2 text-zinc-400 hover:text-rose-500 hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer"
+                                title="Delete record"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: CACHE CONTROL */}
+          {activeTab === 'cache' && (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 animate-fade-in">
+              {/* Purge Cache Panel */}
+              <div className="lg:col-span-2 bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-6">
+                <div>
+                  <h3 className="text-base font-bold text-zinc-200 flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-orange-500" />
+                    <span>Purge Cached Assets</span>
+                  </h3>
+                  <p className="text-xs text-zinc-500 mt-1">
+                    Force Cloudflare to drop currently cached responses and pull fresh files from origin.
+                  </p>
+                </div>
+
+                <div className="bg-zinc-950/50 border border-zinc-850 p-6 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                  <div className="max-w-md">
+                    <h4 className="font-bold text-sm text-zinc-300">Purge Everything</h4>
+                    <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+                      Removes ALL assets from Cloudflare edge caches globally. This might temporarily increase server load as assets are rebuilt.
+                    </p>
+                  </div>
+                  
+                  <button
+                    onClick={() => {
+                      if(confirm('Are you sure you want to purge the entire zone cache?')) {
+                        handlePurge(true);
+                      }
+                    }}
+                    disabled={isPurging}
+                    className="w-full sm:w-auto bg-orange-500 hover:bg-orange-600 text-white font-bold px-5 py-2.5 rounded-xl text-xs disabled:opacity-50 transition-colors cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
+                  >
+                    {isPurging && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>Purge Everything</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-col">
+                    <h4 className="font-bold text-sm text-zinc-350">Purge Individual Files by URL</h4>
+                    <span className="text-xs text-zinc-500 mt-0.5">
+                      Input specific file URLs to purge (one absolute URL per line).
+                    </span>
+                  </div>
+                  <textarea
+                    rows={4}
+                    placeholder="https://example.com/assets/main.css&#10;https://example.com/images/banner.png"
+                    value={purgeInput}
+                    onChange={(e) => setPurgeInput(e.target.value)}
+                    className="w-full bg-zinc-950 border border-zinc-850 p-4 rounded-xl text-xs font-mono focus:outline-none focus:border-orange-500 transition-colors"
+                  />
+                  <button
+                    onClick={() => handlePurge(false)}
+                    disabled={isPurging || !purgeInput}
+                    className="self-end bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 text-zinc-200 font-bold px-5 py-2 rounded-xl text-xs disabled:opacity-50 transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    {isPurging && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>Purge URLs</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Dev Mode toggle card */}
+              <div className="lg:col-span-1 bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-6">
+                <div>
+                  <h3 className="text-base font-bold text-zinc-200 flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-orange-500" />
+                    <span>Development Mode</span>
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+                    Temporarily bypass Cloudflare edge cache to immediately review changes to your static content.
+                  </p>
+                </div>
+
+                <div className="flex flex-col gap-4 bg-zinc-950/50 p-5 rounded-2xl border border-zinc-850">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-semibold text-zinc-300">Active Status</span>
+                    <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
+                      devMode === 'on' 
+                        ? 'bg-amber-500/10 border-amber-500/20 text-amber-500' 
+                        : 'bg-zinc-850 border-zinc-800 text-zinc-500'
+                    }`}>
+                      {devMode === 'on' ? 'Active' : 'Inactive'}
+                    </span>
+                  </div>
+
+                  <button
+                    onClick={handleToggleDevMode}
+                    disabled={devModeLoading}
+                    className={`w-full py-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                      devMode === 'on'
+                        ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-500 border border-amber-500/25'
+                        : 'bg-orange-500 hover:bg-orange-600 text-white'
+                    }`}
+                  >
+                    {devModeLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : devMode === 'on' ? (
+                      <Unlock className="w-3.5 h-3.5" />
+                    ) : (
+                      <Lock className="w-3.5 h-3.5" />
+                    )}
+                    <span>{devMode === 'on' ? 'Disable Dev Mode' : 'Enable Dev Mode'}</span>
+                  </button>
+
+                  <div className="flex gap-2 text-[10px] text-zinc-500 items-start leading-normal">
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-zinc-600 mt-0.5" />
+                    <span>
+                      Dev mode automatically expires and switches off after 3 hours. Bypasses standard asset caches.
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: RULES & WAF */}
+          {activeTab === 'rules' && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 animate-fade-in">
+              {/* Cache Rules Panel */}
+              <div className="bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-5">
+                <div className="flex justify-between items-start gap-4">
+                  <div>
+                    <h3 className="text-base font-bold text-zinc-200 flex items-center gap-2">
+                      <Sliders className="w-4 h-4 text-orange-500" />
+                      <span>Cache Rules</span>
+                    </h3>
+                    <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+                      Override global caching defaults for custom endpoints, extensions, or specific subfolders.
+                    </p>
+                  </div>
+                  
+                  <button
+                    onClick={() => openRuleModal('http_request_cache_settings')}
+                    className="flex items-center gap-1 bg-zinc-950 border border-zinc-800 hover:border-orange-500/30 text-zinc-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-orange-500" />
+                    <span>Add Rule</span>
+                  </button>
+                </div>
+
+                {/* Rules List */}
+                <div className="flex flex-col gap-3">
+                  {cacheRules.length === 0 ? (
+                    <div className="py-12 border border-dashed border-zinc-800 rounded-xl text-center text-xs text-zinc-650">
+                      No custom Cache Rules configured in this zone.
+                    </div>
+                  ) : (
+                    cacheRules.map((rule, idx) => (
+                      <div 
+                        key={rule.id || idx}
+                        className={`p-4 rounded-xl border flex flex-col gap-2.5 ${
+                          rule.enabled 
+                            ? 'bg-zinc-950/40 border-zinc-850' 
+                            : 'bg-zinc-950/20 border-zinc-900 opacity-60'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <span className="font-semibold text-xs text-zinc-300 block truncate">
+                              {rule.description || `Rule #${idx + 1}`}
+                            </span>
+                            <span className="font-mono text-[10px] text-zinc-500 block break-all mt-1 bg-zinc-950 px-2 py-1 rounded border border-zinc-900">
+                              {rule.expression}
+                            </span>
+                          </div>
+                          
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              onClick={() => openRuleModal('http_request_cache_settings', rule)}
+                              className="p-1.5 text-zinc-500 hover:text-zinc-300 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
+                              title="Edit rule"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleRuleDelete('http_request_cache_settings', rule.id)}
+                              className="p-1.5 text-zinc-500 hover:text-rose-500 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
+                              title="Delete rule"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                        
+                        <div className="flex items-center justify-between text-[10px] border-t border-zinc-900/50 pt-2 text-zinc-500">
+                          <span className="flex items-center gap-1 font-semibold text-orange-500">
+                            <Sliders className="w-3 h-3" />
+                            <span>Action: {rule.action_parameters?.cache ? 'Cache Eligible' : 'Bypass Cache'}</span>
+                          </span>
+                          
+                          <span>{rule.enabled ? 'Active' : 'Disabled'}</span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* Custom Security Rules Panel (WAF) */}
+              <div className="bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-5">
+                <div className="flex justify-between items-start gap-4">
+                  <div>
+                    <h3 className="text-base font-bold text-zinc-200 flex items-center gap-2">
+                      <Shield className="w-4 h-4 text-orange-500" />
+                      <span>Security WAF Rules</span>
+                    </h3>
+                    <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+                      Custom firewall rules to filter, challenge, or outright block malicious traffic/IP addresses.
+                    </p>
+                  </div>
+                  
+                  <button
+                    onClick={() => openRuleModal('http_request_firewall_custom')}
+                    className="flex items-center gap-1 bg-zinc-950 border border-zinc-800 hover:border-orange-500/30 text-zinc-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-orange-500" />
+                    <span>Add Rule</span>
+                  </button>
+                </div>
+
+                {/* Rules List */}
+                <div className="flex flex-col gap-3">
+                  {securityRules.length === 0 ? (
+                    <div className="py-12 border border-dashed border-zinc-800 rounded-xl text-center text-xs text-zinc-650">
+                      No custom WAF Security Rules configured in this zone.
+                    </div>
+                  ) : (
+                    securityRules.map((rule, idx) => (
+                      <div 
+                        key={rule.id || idx}
+                        className={`p-4 rounded-xl border flex flex-col gap-2.5 ${
+                          rule.enabled 
+                            ? 'bg-zinc-950/40 border-zinc-850' 
+                            : 'bg-zinc-950/20 border-zinc-900 opacity-60'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <span className="font-semibold text-xs text-zinc-300 block truncate">
+                              {rule.description || `Rule #${idx + 1}`}
+                            </span>
+                            <span className="font-mono text-[10px] text-zinc-500 block break-all mt-1 bg-zinc-950 px-2 py-1 rounded border border-zinc-900">
+                              {rule.expression}
+                            </span>
+                          </div>
+                          
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              onClick={() => openRuleModal('http_request_firewall_custom', rule)}
+                              className="p-1.5 text-zinc-500 hover:text-zinc-300 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
+                              title="Edit rule"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleRuleDelete('http_request_firewall_custom', rule.id)}
+                              className="p-1.5 text-zinc-500 hover:text-rose-500 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
+                              title="Delete rule"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                        
+                        <div className="flex items-center justify-between text-[10px] border-t border-zinc-900/50 pt-2 text-zinc-500">
+                          <span className={`flex items-center gap-1 font-semibold capitalize ${
+                            rule.action === 'block' ? 'text-rose-450' : 'text-amber-500'
+                          }`}>
+                            <Shield className="w-3.5 h-3.5" />
+                            <span>Action: {rule.action}</span>
+                          </span>
+                          
+                          <span>{rule.enabled ? 'Active' : 'Disabled'}</span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* DNS ADD/EDIT MODAL */}
+      {dnsModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-lg p-6 relative shadow-2xl animate-fade-in flex flex-col gap-5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-zinc-200">
+                {editingDns ? 'Edit DNS Record' : 'Add DNS Record'}
+              </h3>
+              <button onClick={() => setDnsModalOpen(false)} className="text-zinc-500 hover:text-zinc-300">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleDnsSubmit} className="flex flex-col gap-4">
+              <div className="grid grid-cols-3 gap-4">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-semibold text-zinc-400">Type</label>
+                  <select
+                    value={dnsType}
+                    onChange={(e) => setDnsType(e.target.value)}
+                    className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none"
+                  >
+                    {['A', 'AAAA', 'CNAME', 'TXT', 'MX', 'NS', 'SRV', 'CAA'].map((t) => (
+                      <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="col-span-2 flex flex-col gap-1.5">
+                  <label className="text-xs font-semibold text-zinc-400">Name (e.g. @, subdomain)</label>
+                  <input
+                    type="text"
+                    placeholder="example.com or sub"
+                    value={dnsName}
+                    onChange={(e) => setDnsName(e.target.value)}
+                    className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-4 py-2 text-xs text-zinc-200 placeholder-zinc-650 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-zinc-400">IPv4/Target Content</label>
+                <input
+                  type="text"
+                  placeholder="192.0.2.1 or target-value"
+                  value={dnsContent}
+                  onChange={(e) => setDnsContent(e.target.value)}
+                  className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-4 py-2 text-xs text-zinc-200 placeholder-zinc-650 w-full focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4 items-center">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-semibold text-zinc-400">TTL</label>
+                  <select
+                    value={dnsTtl}
+                    onChange={(e) => setDnsTtl(Number(e.target.value))}
+                    className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none"
+                  >
+                    <option value={1}>Automatic</option>
+                    <option value={60}>1 min</option>
+                    <option value={120}>2 mins</option>
+                    <option value={300}>5 mins</option>
+                    <option value={600}>10 mins</option>
+                    <option value={3600}>1 hour</option>
+                    <option value={86400}>1 day</option>
+                  </select>
+                </div>
+
+                {/* Proxy orange cloud Toggle */}
+                {['A', 'AAAA', 'CNAME'].includes(dnsType) && (
+                  <div className="flex items-center gap-3 mt-4">
+                    <button
+                      type="button"
+                      onClick={() => setDnsProxied(!dnsProxied)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                        dnsProxied ? 'bg-orange-500' : 'bg-zinc-700'
+                      }`}
+                    >
+                      <span className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                        dnsProxied ? 'translate-x-5' : 'translate-x-0'
+                      }`} />
+                    </button>
+                    <div className="flex flex-col">
+                      <span className="text-xs font-bold text-zinc-300">Proxy status</span>
+                      <span className="text-[10px] text-zinc-500">
+                        {dnsProxied ? 'Proxied (Cache & WAF Active)' : 'DNS Only'}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-3 mt-4 border-t border-zinc-800 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setDnsModalOpen(false)}
+                  className="px-4 py-2 border border-zinc-800 hover:bg-zinc-800 text-zinc-300 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={dnsActionLoading}
+                  className="flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white px-5 py-2 text-xs font-semibold rounded-xl disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  {dnsActionLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{editingDns ? 'Update Record' : 'Save Record'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* RULE ADD/EDIT MODAL */}
+      {ruleModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-xl p-6 relative shadow-2xl animate-fade-in flex flex-col gap-5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-zinc-200">
+                {editingRule ? 'Edit Custom Rule' : 'Create Custom Rule'}
+              </h3>
+              <button onClick={() => setRuleModalOpen(false)} className="text-zinc-500 hover:text-zinc-300">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleRuleSubmit} className="flex flex-col gap-4">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-zinc-400 font-bold">Rule Description</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Cache stylesheet static files"
+                  value={ruleDesc}
+                  onChange={(e) => setRuleDesc(e.target.value)}
+                  className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-4 py-2 text-xs text-zinc-200 placeholder-zinc-650 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-zinc-400 font-bold">Rule Expression (Cloudflare syntax)</label>
+                  <span className="text-[10px] text-zinc-500">e.g. http.request.uri.path contains &quot;/static&quot;</span>
+                </div>
+                <textarea
+                  rows={3}
+                  placeholder="(http.request.uri.path.extension in {&quot;css&quot; &quot;js&quot;})"
+                  value={ruleExpr}
+                  onChange={(e) => setRuleExpr(e.target.value)}
+                  className="w-full bg-zinc-950 border border-zinc-800 p-3 rounded-xl text-xs font-mono focus:outline-none focus:border-orange-500 transition-colors"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                {rulePhase === 'http_request_cache_settings' ? (
+                  <div className="flex items-center gap-3 mt-4">
+                    <button
+                      type="button"
+                      onClick={() => setRuleCacheAction(!ruleCacheAction)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                        ruleCacheAction ? 'bg-orange-500' : 'bg-zinc-700'
+                      }`}
+                    >
+                      <span className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                        ruleCacheAction ? 'translate-x-5' : 'translate-x-0'
+                      }`} />
+                    </button>
+                    <div className="flex flex-col">
+                      <span className="text-xs font-bold text-zinc-300">Cache Eligible</span>
+                      <span className="text-[10px] text-zinc-500">
+                        {ruleCacheAction ? 'Forces Caching' : 'Bypasses Cloudflare Cache'}
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-xs font-semibold text-zinc-400 font-bold">Action</label>
+                    <select
+                      value={ruleAction}
+                      onChange={(e) => setRuleAction(e.target.value)}
+                      className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none"
+                    >
+                      <option value="block">Block</option>
+                      <option value="challenge">Interactive Challenge (CAPTCHA)</option>
+                      <option value="js_challenge">JS Challenge</option>
+                      <option value="allow">Allow</option>
+                      <option value="log">Log</option>
+                    </select>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-3 mt-4">
+                  <button
+                    type="button"
+                    onClick={() => setRuleEnabled(!ruleEnabled)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                      ruleEnabled ? 'bg-orange-500' : 'bg-zinc-700'
+                    }`}
+                  >
+                    <span className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                      ruleEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`} />
+                  </button>
+                  <div className="flex flex-col">
+                    <span className="text-xs font-bold text-zinc-300">Enable Rule</span>
+                    <span className="text-[10px] text-zinc-500">
+                      Active immediately upon deploy
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-3 mt-4 border-t border-zinc-800 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setRuleModalOpen(false)}
+                  className="px-4 py-2 border border-zinc-800 hover:bg-zinc-800 text-zinc-300 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={ruleActionLoading}
+                  className="flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white px-5 py-2 text-xs font-semibold rounded-xl disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  {ruleActionLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{editingRule ? 'Deploy Updates' : 'Deploy Rule'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
