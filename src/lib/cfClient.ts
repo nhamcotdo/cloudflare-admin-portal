@@ -13,7 +13,7 @@ export async function getCloudflareClient(
   tokenId?: string, 
   zoneId?: string, 
   requiredPermission?: 'dns' | 'cache' | 'rules'
-): Promise<{ client: Cloudflare; tokenId: string }> {
+): Promise<{ client: Cloudflare; tokenId: string; decryptedToken: string }> {
   const session = await getSessionUser();
   if (!session) {
     throw new Error('Unauthorized: No valid login session.');
@@ -90,7 +90,7 @@ export async function getCloudflareClient(
     apiToken: decryptedToken,
   });
 
-  return { client, tokenId: tokenRow.id };
+  return { client, tokenId: tokenRow.id, decryptedToken };
 }
 
 /**

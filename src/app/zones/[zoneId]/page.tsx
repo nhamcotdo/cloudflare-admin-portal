@@ -71,10 +71,25 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
 
   const router = useRouter();
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'dns' | 'cache' | 'rules'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'dns' | 'cache' | 'rules' | 'analytics'>('overview');
 
   // Loading & Error states
   const [loading, setLoading] = useState(true);
+  
+  // Security Level (Under Attack Mode)
+  const [securityLevel, setSecurityLevel] = useState<string>('medium');
+  const [securityLevelLoading, setSecurityLevelLoading] = useState(false);
+
+  // Traffic Analytics
+  const [analyticsData, setAnalyticsData] = useState<any>(null);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [analyticsError, setAnalyticsError] = useState('');
+  const [timeRange, setTimeRange] = useState<string>('24h');
+  const [supportedRanges, setSupportedRanges] = useState<{
+    m1: boolean;
+    h1: boolean;
+    d1: boolean;
+  }>({ m1: true, h1: true, d1: true });
   const [error, setError] = useState('');
   
   // Data states
@@ -206,6 +221,69 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
     }
   }, [zoneId, setSelectedCacheRuleIds, setSelectedSecurityRuleIds]);
 
+  // Fetch Security Level
+  const fetchSecurityLevel = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/security`);
+      if (!res.ok) throw new Error('Failed to fetch security settings');
+      const data = await res.json();
+      if (data.security_level && data.security_level.value) {
+        setSecurityLevel(data.security_level.value);
+      }
+    } catch (err: any) {
+      console.error('Failed to load security level:', err);
+    }
+  }, [zoneId]);
+
+  // Toggle Under Attack Mode
+  const handleToggleUnderAttack = async () => {
+    if (!zone || !zone.permissions || !zone.permissions.includes('rules')) {
+      setError('Access denied: You do not have permission to modify security settings.');
+      return;
+    }
+    setSecurityLevelLoading(true);
+    setError('');
+    const newValue = securityLevel === 'under_attack' ? 'medium' : 'under_attack';
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/security`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: newValue }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update security level');
+      setSecurityLevel(newValue);
+      notifySuccess(`Under Attack Mode is now ${newValue === 'under_attack' ? 'ENABLED' : 'DISABLED'}`);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSecurityLevelLoading(false);
+    }
+  };
+
+  // Fetch Analytics Data
+  const fetchAnalytics = useCallback(async (selectedRange = timeRange) => {
+    setAnalyticsLoading(true);
+    setAnalyticsError('');
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/analytics?timeRange=${selectedRange}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to fetch analytics');
+      setAnalyticsData(data);
+      if (data.settings) {
+        setSupportedRanges({
+          m1: data.settings.httpRequests1mGroups,
+          h1: data.settings.httpRequests1hGroups,
+          d1: data.settings.httpRequests1dGroups,
+        });
+      }
+    } catch (err: any) {
+      setAnalyticsError(err.message || 'An error occurred while loading analytics.');
+    } finally {
+      setAnalyticsLoading(false);
+    }
+  }, [zoneId, timeRange]);
+
   // Initialize and load everything
   const loadAllData = useCallback(async () => {
     setLoading(true);
@@ -215,15 +293,24 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       fetchZoneData(),
       fetchDnsRecords(),
       fetchCacheSettings(),
-      fetchRulesets()
+      fetchRulesets(),
+      fetchSecurityLevel()
     ]);
     
     setLoading(false);
-  }, [fetchZoneData, fetchDnsRecords, fetchCacheSettings, fetchRulesets]);
+  }, [fetchZoneData, fetchDnsRecords, fetchCacheSettings, fetchRulesets, fetchSecurityLevel]);
 
   useEffect(() => {
     loadAllData();
   }, [loadAllData]);
+
+  // Load analytics when the analytics tab is active or timeRange changes
+  useEffect(() => {
+    if (activeTab === 'analytics') {
+      fetchAnalytics(timeRange);
+      fetchSecurityLevel();
+    }
+  }, [activeTab, timeRange, fetchAnalytics, fetchSecurityLevel]);
 
   // Toggle Development Mode
   const handleToggleDevMode = async () => {
@@ -752,6 +839,7 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
           { id: 'dns', label: 'DNS Manager', icon: Server, permission: 'dns' },
           { id: 'cache', label: 'Cache Control', icon: Settings, permission: 'cache' },
           { id: 'rules', label: 'Rules & WAF', icon: Shield, permission: 'rules' },
+          { id: 'analytics', label: 'Traffic & Analytics', icon: Activity, permission: 'rules' },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -1352,6 +1440,411 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                   )}
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* TAB 5: ANALYTICS & SECURITY */}
+          {activeTab === 'analytics' && (
+            <div className="flex flex-col gap-6 animate-fade-in">
+              {/* Security & Under Attack Mode Control Banner */}
+              <div className="bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-6 overflow-hidden relative">
+                <div className="absolute right-0 top-0 translate-x-1/4 -translate-y-1/4 w-48 h-48 bg-orange-500/5 rounded-full blur-3xl pointer-events-none" />
+                
+                <div className="flex items-start gap-4 flex-1">
+                  <div className={`p-3 rounded-xl border shrink-0 ${
+                    securityLevel === 'under_attack'
+                      ? 'bg-rose-500/10 border-rose-500/20 text-rose-500'
+                      : 'bg-zinc-950 border-zinc-800 text-zinc-400'
+                  }`}>
+                    <Shield className="w-6 h-6 animate-pulse" />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-base font-bold text-zinc-200">Under Attack Mode</h3>
+                      <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                        securityLevel === 'under_attack'
+                          ? 'bg-rose-500/10 border-rose-500/20 text-rose-400 animate-pulse'
+                          : 'bg-zinc-850 border-zinc-800 text-zinc-500'
+                      }`}>
+                        {securityLevel === 'under_attack' ? 'Enabled' : 'Disabled'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-400 max-w-xl leading-relaxed">
+                      Enable this if your site is facing a DDoS attack. Cloudflare will perform JS challenges and security checks on all visitors to filter out malicious requests.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="shrink-0 flex items-center justify-end">
+                  <button
+                    onClick={handleToggleUnderAttack}
+                    disabled={securityLevelLoading}
+                    className={`w-full sm:w-auto px-6 py-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-2 ${
+                      securityLevel === 'under_attack'
+                        ? 'bg-rose-500 hover:bg-rose-600 text-white shadow-lg shadow-rose-500/15'
+                        : 'bg-orange-500 hover:bg-orange-600 text-white shadow-lg shadow-orange-500/15'
+                    }`}
+                  >
+                    {securityLevelLoading ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : securityLevel === 'under_attack' ? (
+                      <Unlock className="w-4 h-4" />
+                    ) : (
+                      <Lock className="w-4 h-4" />
+                    )}
+                    <span>{securityLevel === 'under_attack' ? 'Disable Under Attack Mode' : 'Enable Under Attack Mode'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Analytics Dashboard Header with filter */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-zinc-900/40 p-4 border border-zinc-850 rounded-2xl">
+                <div>
+                  <h4 className="font-bold text-zinc-200 text-sm">Domain Analytics & Metrics</h4>
+                  <p className="text-[10px] text-zinc-500">Live data directly from Cloudflare network</p>
+                </div>
+                
+                {/* Time Range Selector Filter */}
+                <div className="flex gap-1">
+                  {[
+                    { id: '30m', label: '30 Min', key: 'm1' as const },
+                    { id: '24h', label: '24 Hours', key: 'h1' as const },
+                    { id: '7d', label: '7 Days', key: 'd1' as const },
+                    { id: '30d', label: '30 Days', key: 'd1' as const },
+                  ].map((range) => {
+                    const isSupported = supportedRanges[range.key];
+                    return (
+                      <button
+                        key={range.id}
+                        disabled={!isSupported}
+                        onClick={() => setTimeRange(range.id)}
+                        className={`px-3 py-1.5 rounded-lg text-[10px] font-bold border transition-all flex items-center gap-1 ${
+                          !isSupported
+                            ? 'bg-zinc-950/40 text-zinc-600 border-zinc-900/60 cursor-not-allowed opacity-50'
+                            : timeRange === range.id
+                            ? 'bg-orange-500 text-white border-orange-500 shadow-md shadow-orange-500/10 cursor-pointer'
+                            : 'bg-zinc-950 text-zinc-400 border-zinc-850 hover:text-zinc-200 cursor-pointer'
+                        }`}
+                        title={!isSupported ? 'Not supported by your Cloudflare plan' : ''}
+                      >
+                        {!isSupported && <Lock className="w-2.5 h-2.5" />}
+                        <span>{range.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Analytics Dashboard Content */}
+              {analyticsLoading ? (
+                <div className="py-32 flex flex-col items-center justify-center gap-3 text-zinc-500 bg-zinc-900/10 border border-zinc-850 rounded-2xl">
+                  <Loader2 className="w-8 h-8 animate-spin text-orange-500" />
+                  <span className="text-sm">Retrieving traffic analytics from Cloudflare...</span>
+                </div>
+              ) : analyticsError ? (
+                <div className="flex flex-col items-center justify-center gap-4 bg-zinc-900/40 border border-zinc-850 p-8 rounded-2xl text-center">
+                  <AlertCircle className="w-10 h-10 text-rose-500" />
+                  <div className="flex flex-col gap-1 max-w-md">
+                    <span className="font-bold text-sm text-zinc-200">Unable to load traffic analytics</span>
+                    <span className="text-xs text-zinc-500 leading-relaxed">
+                      {analyticsError.includes('Analytics Read') || analyticsError.includes('scope') || analyticsError.includes('permission')
+                        ? 'Your Cloudflare API token lacks "Analytics Read" permission. Go to Cloudflare Dashboard to update token permissions.'
+                        : `Error: ${analyticsError}`}
+                    </span>
+                  </div>
+                  <button 
+                    onClick={() => fetchAnalytics(timeRange)}
+                    className="mt-2 bg-zinc-950 border border-zinc-800 hover:border-zinc-750 text-zinc-350 px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer transition-all"
+                  >
+                    Retry Loading
+                  </button>
+                </div>
+              ) : analyticsData ? (
+                <div className="flex flex-col gap-6">
+                  {/* Summary Cards */}
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                    {/* Total Requests Card */}
+                    <div className="bg-zinc-900/40 border border-zinc-850 p-5 rounded-2xl flex flex-col gap-1.5 relative overflow-hidden">
+                      <div className="absolute right-0 bottom-0 translate-x-1/4 translate-y-1/4 w-16 h-16 bg-blue-500/5 rounded-full blur-xl" />
+                      <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Total Traffic ({timeRange})</span>
+                      <span className="text-2xl font-black text-zinc-100 tracking-tight">
+                        {analyticsData.summary.totalRequests.toLocaleString()}
+                      </span>
+                      <span className="text-[10px] text-zinc-500 font-medium">Requests</span>
+                    </div>
+
+                    {/* Cache Hit Ratio Card */}
+                    <div className="bg-zinc-900/40 border border-zinc-850 p-5 rounded-2xl flex flex-col gap-1.5 relative overflow-hidden">
+                      <div className="absolute right-0 bottom-0 translate-x-1/4 translate-y-1/4 w-16 h-16 bg-emerald-500/5 rounded-full blur-xl" />
+                      <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Cache Hit Ratio</span>
+                      <span className="text-2xl font-black text-emerald-400 tracking-tight">
+                        {analyticsData.summary.requestCacheRatio}%
+                      </span>
+                      <span className="text-[10px] text-zinc-500 font-medium">
+                        {analyticsData.summary.bytesCacheRatio}% (bandwidth cache)
+                      </span>
+                    </div>
+
+                    {/* Total Bandwidth Card */}
+                    <div className="bg-zinc-900/40 border border-zinc-850 p-5 rounded-2xl flex flex-col gap-1.5 relative overflow-hidden">
+                      <div className="absolute right-0 bottom-0 translate-x-1/4 translate-y-1/4 w-16 h-16 bg-orange-500/5 rounded-full blur-xl" />
+                      <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Bandwidth ({timeRange})</span>
+                      <span className="text-2xl font-black text-zinc-100 tracking-tight">
+                        {(() => {
+                          const bytes = analyticsData.summary.totalBytes;
+                          if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+                          if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+                          return `${(bytes / 1024).toFixed(2)} KB`;
+                        })()}
+                      </span>
+                      <span className="text-[10px] text-zinc-500 font-medium">
+                        {(() => {
+                          const cached = analyticsData.summary.totalCachedBytes;
+                          if (cached >= 1024 * 1024 * 1024) return `${(cached / (1024 * 1024 * 1024)).toFixed(2)} GB saved`;
+                          if (cached >= 1024 * 1024) return `${(cached / (1024 * 1024)).toFixed(2)} MB saved`;
+                          return `${(cached / 1024).toFixed(2)} KB saved`;
+                        })()}
+                      </span>
+                    </div>
+
+                    {/* Threats blocked Card */}
+                    <div className="bg-zinc-900/40 border border-zinc-850 p-5 rounded-2xl flex flex-col gap-1.5 relative overflow-hidden">
+                      <div className="absolute right-0 bottom-0 translate-x-1/4 translate-y-1/4 w-16 h-16 bg-rose-500/5 rounded-full blur-xl" />
+                      <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Threats Blocked ({timeRange})</span>
+                      <span className={`text-2xl font-black tracking-tight ${
+                        analyticsData.summary.totalThreats > 0 ? 'text-rose-500' : 'text-zinc-400'
+                      }`}>
+                        {analyticsData.summary.totalThreats.toLocaleString()}
+                      </span>
+                      <span className="text-[10px] text-zinc-500 font-medium">Security events</span>
+                    </div>
+                  </div>
+
+                  {/* SVG Charts section */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    {/* SVG Requests Line Chart */}
+                    <div className="bg-zinc-900/40 border border-zinc-850 p-6 rounded-2xl flex flex-col gap-4">
+                      <div>
+                        <h4 className="font-bold text-sm text-zinc-300">Requests ({timeRange === '30m' ? 'Last 30 Mins' : timeRange === '24h' ? 'Last 24 Hours' : timeRange === '7d' ? 'Last 7 Days' : 'Last 30 Days'})</h4>
+                        <p className="text-[10px] text-zinc-500 mt-0.5">Total requests vs cached requests</p>
+                      </div>
+
+                      {analyticsData.history.length === 0 ? (
+                        <div className="h-[200px] flex items-center justify-center text-xs text-zinc-650 border border-dashed border-zinc-850 rounded-xl">
+                          No history data available for requests
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-3">
+                          <div className="w-full h-[220px]">
+                            {(() => {
+                              const history = analyticsData.history;
+                              const maxVal = Math.max(...history.map((h: any) => h.requests), 10);
+                              
+                              const chartW = 500;
+                              const chartH = 200;
+                              const padL = 40;
+                              const padR = 10;
+                              const padT = 20;
+                              const padB = 20;
+                              
+                              const graphW = chartW - padL - padR;
+                              const graphH = chartH - padT - padB;
+                              
+                              const getX = (index: number) => padL + (index / (history.length - 1)) * graphW;
+                              const getY = (val: number) => padT + graphH - (val / maxVal) * graphH;
+                              
+                              const totalPoints = history.map((h: any, i: number) => `${getX(i)},${getY(h.requests)}`).join(' ');
+                              const cachedPoints = history.map((h: any, i: number) => `${getX(i)},${getY(h.cachedRequests)}`).join(' ');
+                              
+                              const totalArea = `${getX(0)},${padT + graphH} ${totalPoints} ${getX(history.length - 1)},${padT + graphH}`;
+                              const cachedArea = `${getX(0)},${padT + graphH} ${cachedPoints} ${getX(history.length - 1)},${padT + graphH}`;
+
+                              // 5 Grid lines
+                              const gridLines = [];
+                              for (let i = 0; i <= 4; i++) {
+                                const y = padT + (i / 4) * graphH;
+                                const val = maxVal - (i / 4) * maxVal;
+                                gridLines.push({ y, val: Math.round(val) });
+                              }
+
+                              const formatLabel = (dtStr: string) => {
+                                if (!dtStr) return '';
+                                const dt = new Date(dtStr);
+                                if (timeRange === '30m' || timeRange === '24h') {
+                                  return dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+                                }
+                                return dt.toLocaleDateString([], { month: 'short', day: 'numeric' });
+                              };
+
+                              // Key Periods for label plotting (6 labels max)
+                              const labelInterval = Math.max(1, Math.floor(history.length / 5));
+
+                              return (
+                                <svg viewBox={`0 0 ${chartW} ${chartH}`} className="w-full h-full overflow-visible font-mono text-[9px] fill-zinc-650">
+                                  <defs>
+                                    <linearGradient id="totalGrad" x1="0" y1="0" x2="0" y2="1">
+                                      <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.25"/>
+                                      <stop offset="100%" stopColor="#3b82f6" stopOpacity="0.0"/>
+                                    </linearGradient>
+                                    <linearGradient id="cachedGrad" x1="0" y1="0" x2="0" y2="1">
+                                      <stop offset="0%" stopColor="#10b981" stopOpacity="0.25"/>
+                                      <stop offset="100%" stopColor="#10b981" stopOpacity="0.0"/>
+                                    </linearGradient>
+                                  </defs>
+                                  
+                                  {/* Grid Lines and Labels */}
+                                  {gridLines.map((line, idx) => (
+                                    <g key={idx}>
+                                      <text x={padL - 10} y={line.y + 3} textAnchor="end">{line.val}</text>
+                                      <line x1={padL} y1={line.y} x2={chartW - padR} y2={line.y} stroke="#27272a" strokeWidth="1" strokeDasharray="3,3" />
+                                    </g>
+                                  ))}
+
+                                  {/* Time Labels */}
+                                  {history.filter((_: any, i: number) => i % labelInterval === 0 || i === history.length - 1).map((h: any, idx: number, filtered: any[]) => {
+                                    // Find original index
+                                    const origIdx = history.findIndex((item: any) => item.datetime === h.datetime);
+                                    if (origIdx === -1) return null;
+                                    return (
+                                      <text key={idx} x={getX(origIdx)} y={chartH - 2} textAnchor="middle">{formatLabel(h.datetime)}</text>
+                                    );
+                                  })}
+
+                                  {/* Areas */}
+                                  <polygon points={totalArea} fill="url(#totalGrad)" />
+                                  <polygon points={cachedArea} fill="url(#cachedGrad)" />
+
+                                  {/* Lines */}
+                                  <polyline points={totalPoints} fill="none" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round" />
+                                  <polyline points={cachedPoints} fill="none" stroke="#10b981" strokeWidth="2" strokeLinecap="round" />
+                                </svg>
+                              );
+                            })()}
+                          </div>
+                          <div className="flex justify-center gap-4 text-[10px] font-semibold">
+                            <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-blue-500 shrink-0"/>Total Traffic</span>
+                            <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0"/>Cached Traffic</span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* SVG Bandwidth Line Chart */}
+                    <div className="bg-zinc-900/40 border border-zinc-850 p-6 rounded-2xl flex flex-col gap-4">
+                      <div>
+                        <h4 className="font-bold text-sm text-zinc-300">Bandwidth ({timeRange === '30m' ? 'Last 30 Mins' : timeRange === '24h' ? 'Last 24 Hours' : timeRange === '7d' ? 'Last 7 Days' : 'Last 30 Days'})</h4>
+                        <p className="text-[10px] text-zinc-500 mt-0.5">Total data served vs cached data</p>
+                      </div>
+
+                      {analyticsData.history.length === 0 ? (
+                        <div className="h-[200px] flex items-center justify-center text-xs text-zinc-650 border border-dashed border-zinc-850 rounded-xl">
+                          No history data available for bandwidth
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-3">
+                          <div className="w-full h-[220px]">
+                            {(() => {
+                              const history = analyticsData.history;
+                              const maxVal = Math.max(...history.map((h: any) => h.bytes), 1024 * 1024);
+                              
+                              const chartW = 500;
+                              const chartH = 200;
+                              const padL = 45;
+                              const padR = 10;
+                              const padT = 20;
+                              const padB = 20;
+                              
+                              const graphW = chartW - padL - padR;
+                              const graphH = chartH - padT - padB;
+                              
+                              const getX = (index: number) => padL + (index / (history.length - 1)) * graphW;
+                              const getY = (val: number) => padT + graphH - (val / maxVal) * graphH;
+                              
+                              const totalPoints = history.map((h: any, i: number) => `${getX(i)},${getY(h.bytes)}`).join(' ');
+                              const cachedPoints = history.map((h: any, i: number) => `${getX(i)},${getY(h.cachedBytes)}`).join(' ');
+                              
+                              const totalArea = `${getX(0)},${padT + graphH} ${totalPoints} ${getX(history.length - 1)},${padT + graphH}`;
+                              const cachedArea = `${getX(0)},${padT + graphH} ${cachedPoints} ${getX(history.length - 1)},${padT + graphH}`;
+
+                              // Helper to format bytes for chart labels
+                              const formatBytesLabel = (bytes: number) => {
+                                if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)}G`;
+                                if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)}M`;
+                                if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)}K`;
+                                return `${bytes}B`;
+                              };
+
+                              const formatLabel = (dtStr: string) => {
+                                if (!dtStr) return '';
+                                const dt = new Date(dtStr);
+                                if (timeRange === '30m' || timeRange === '24h') {
+                                  return dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+                                }
+                                return dt.toLocaleDateString([], { month: 'short', day: 'numeric' });
+                              };
+
+                              // Key Periods for label plotting (6 labels max)
+                              const labelInterval = Math.max(1, Math.floor(history.length / 5));
+
+                              // 5 Grid lines
+                              const gridLines = [];
+                              for (let i = 0; i <= 4; i++) {
+                                const y = padT + (i / 4) * graphH;
+                                const val = maxVal - (i / 4) * maxVal;
+                                gridLines.push({ y, val });
+                              }
+
+                              return (
+                                <svg viewBox={`0 0 ${chartW} ${chartH}`} className="w-full h-full overflow-visible font-mono text-[9px] fill-zinc-650">
+                                  <defs>
+                                    <linearGradient id="totalBytesGrad" x1="0" y1="0" x2="0" y2="1">
+                                      <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.25"/>
+                                      <stop offset="100%" stopColor="#3b82f6" stopOpacity="0.0"/>
+                                    </linearGradient>
+                                    <linearGradient id="cachedBytesGrad" x1="0" y1="0" x2="0" y2="1">
+                                      <stop offset="0%" stopColor="#10b981" stopOpacity="0.25"/>
+                                      <stop offset="100%" stopColor="#10b981" stopOpacity="0.0"/>
+                                    </linearGradient>
+                                  </defs>
+                                  
+                                  {/* Grid Lines and Labels */}
+                                  {gridLines.map((line, idx) => (
+                                    <g key={idx}>
+                                      <text x={padL - 10} y={line.y + 3} textAnchor="end">{formatBytesLabel(line.val)}</text>
+                                      <line x1={padL} y1={line.y} x2={chartW - padR} y2={line.y} stroke="#27272a" strokeWidth="1" strokeDasharray="3,3" />
+                                    </g>
+                                  ))}
+
+                                  {/* Time Labels */}
+                                  {history.filter((_: any, i: number) => i % labelInterval === 0 || i === history.length - 1).map((h: any, idx: number) => {
+                                    const origIdx = history.findIndex((item: any) => item.datetime === h.datetime);
+                                    if (origIdx === -1) return null;
+                                    return (
+                                      <text key={idx} x={getX(origIdx)} y={chartH - 2} textAnchor="middle">{formatLabel(h.datetime)}</text>
+                                    );
+                                  })}
+
+                                  {/* Areas */}
+                                  <polygon points={totalArea} fill="url(#totalBytesGrad)" />
+                                  <polygon points={cachedArea} fill="url(#cachedBytesGrad)" />
+
+                                  {/* Lines */}
+                                  <polyline points={totalPoints} fill="none" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round" />
+                                  <polyline points={cachedPoints} fill="none" stroke="#10b981" strokeWidth="2" strokeLinecap="round" />
+                                </svg>
+                              );
+                            })()}
+                          </div>
+                          <div className="flex justify-center gap-4 text-[10px] font-semibold">
+                            <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-blue-500 shrink-0"/>Total Bandwidth</span>
+                            <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0"/>Cached Bandwidth</span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
             </div>
           )}
         </div>
