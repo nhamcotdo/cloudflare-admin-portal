@@ -56,6 +56,22 @@ A secure, multi-tenant administrative portal for managing multiple Cloudflare ac
    npm run dev
    ```
 
+### Production Deployment with PM2
+
+For production environments, you can run the application using the included PM2 ecosystem configuration:
+
+1. Build the Next.js application:
+   ```bash
+   npm run build
+   ```
+
+2. Start the application with PM2:
+   ```bash
+   pm2 start ecosystem.config.js --env production
+   ```
+
+This runs the application in cluster mode, scaling across all available CPU cores.
+
 ---
 
 ## 🛠️ User Administration CLI Scripts

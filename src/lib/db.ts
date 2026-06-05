@@ -22,6 +22,9 @@ export function getDb(): Promise<Database> {
       driver: sqlite3.Database,
     });
 
+    // Enable Write-Ahead Logging (WAL) for concurrent read/write support in cluster mode
+    await db.exec('PRAGMA journal_mode=WAL;');
+
     // Create required tables if they do not exist
     await db.exec(`
       CREATE TABLE IF NOT EXISTS users (
