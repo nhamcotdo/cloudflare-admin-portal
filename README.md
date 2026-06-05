@@ -72,6 +72,26 @@ For production environments, you can run the application using the included PM2 
 
 This runs the application in cluster mode, scaling across all available CPU cores.
 
+### Nginx Reverse Proxy (Example)
+
+To serve the portal securely over port 80/443 with SSL, we provide an example Nginx configuration at `nginx.example.conf`.
+
+To configure Nginx:
+1. Copy the configuration file to your Nginx configurations directory:
+   ```bash
+   cp nginx.example.conf /etc/nginx/sites-available/cloudflare-admin-portal
+   ```
+2. Link the configuration to enable it:
+   ```bash
+   ln -s /etc/nginx/sites-available/cloudflare-admin-portal /etc/nginx/sites-enabled/
+   ```
+3. Update the `server_name` and SSL certificate paths inside `/etc/nginx/sites-available/cloudflare-admin-portal` to match your domain.
+4. Test and reload Nginx:
+   ```bash
+   nginx -t
+   systemctl reload nginx
+   ```
+
 ---
 
 ## 🛠️ User Administration CLI Scripts
