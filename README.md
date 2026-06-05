@@ -1,62 +1,98 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ☁️ Cloudflare Admin Portal
 
-## Getting Started
+A secure, multi-tenant administrative portal for managing multiple Cloudflare accounts and zones from a single dashboard. Built on Next.js 16 (App Router), SQLite, and the official Cloudflare SDK, the portal allows administrators to manage DNS, cache, and WAF rulesets, and share granular access control with other users.
 
-First, run the development server:
+---
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+## 🌟 Key Features
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+*   **🔑 Secure Token Management**: Add and manage multiple Cloudflare API tokens. API tokens are encrypted in the local database using authenticated AES-256-GCM.
+*   **🌐 DNS Record Manager**: Create, list, edit, and delete DNS records. Supports auto-paginated record fetching.
+*   **⚡ Cache & Development Control**: Toggle Development Mode on/off, and purge cache (either the entire zone or specific files/URLs).
+*   **🛡️ Rulesets & Custom WAF Rules**: Modify Cache Rules (`http_request_cache_settings`) and Firewall Custom Rules (`http_request_firewall_custom`), including single rule CRUD operations and bulk deletions.
+*   **👥 Granular Resource Sharing**: Share access to specific domains, tokens, or all resources with other portal users. Assign specific permissions (`dns`, `cache`, `rules`) which are strictly validated server-side.
+*   **📑 Audit Logging**: Critical security events (sharing, authentication, rules modification, password changes) are logged to both the database and system output with client IP mapping.
 
-## User Administration CLI Scripts
+---
 
-Since authentication is secure and local, user account creation and password resets must be executed directly on the server via terminal CLI scripts:
+## 🔒 Security Architecture
+
+*   **Cryptography**: Cloudflare tokens are encrypted with `AES-256-GCM` using keys derived from a unique environment `ENCRYPTION_KEY`.
+*   **Passwords**: User passwords are encrypted using PBKDF2-SHA512 with 100,000 iterations and a unique 16-byte cryptographic salt.
+*   **Session Management**: Local sessions use HMAC-SHA256 signed JSON cookies with strict expiration (15 minutes).
+*   **SQL Injection Protection**: All SQLite queries are fully parameterized using the `sqlite` driver.
+*   **Defense-in-depth Authorization**: Permissions are checked in database queries before retrieving or executing requests against Cloudflare API endpoints.
+
+---
+
+## 🚀 Getting Started
+
+### Prerequisites
+
+*   Node.js 18+ / 20+
+*   npm or yarn
+
+### Installation
+
+1. Clone the repository and navigate to the project directory:
+   ```bash
+   git clone https://github.com/nhamcotdo/cloudflare-admin-portal.git
+   cd cloudflare-admin-portal
+   ```
+
+2. Install dependencies:
+   ```bash
+   npm install
+   ```
+
+3. Set up your environment variables by creating a `.env.local` file:
+   ```env
+   # Must be a secure 32-byte (64-character) hex key
+   ENCRYPTION_KEY=your_secure_hex_key_here
+   ```
+
+4. Run the database migrations (automatically triggered when the dev server or application starts):
+   ```bash
+   npm run dev
+   ```
+
+---
+
+## 🛠️ User Administration CLI Scripts
+
+For maximum security, there is no public user registration page. Creating accounts and resetting passwords must be executed directly on the server via terminal CLI scripts:
 
 ### 1. Create a New User
-To register a new user account:
+Run the create-user script with a username and password:
 ```bash
 node scripts/create-user.js <username> <password>
 ```
-Example:
+*Example:*
 ```bash
-node scripts/create-user.js admin password@@123
+node scripts/create-user.js admin MySecurePassword123!
 ```
 
-### 2. Reset User Password
-If a user forgets their password, reset it using the recovery script:
+### 2. Reset a User Password
+Reset the password for an existing account:
 ```bash
 node scripts/reset-password.js <username> <new-password>
 ```
-Example:
+*Example:*
 ```bash
-node scripts/reset-password.js admin new_secure_password@@321
+node scripts/reset-password.js admin NewStrongPassword456$
 ```
 
 ---
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## 💻 Tech Stack
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+*   **Framework**: [Next.js 16](https://nextjs.org/) (App Router, Tailwind CSS v4, Lucide Icons)
+*   **Database**: SQLite with `sqlite3` and `sqlite` wrapper
+*   **Cloudflare Client**: Official `@cloudflare/sdk`
+*   **Styling**: Modern dark-themed glassmorphism interface
 
-## Learn More
+---
 
-To learn more about Next.js, take a look at the following resources:
+## 📝 License
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+This project is open-source and available under the [MIT License](LICENSE).
