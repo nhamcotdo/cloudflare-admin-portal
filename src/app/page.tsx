@@ -14,7 +14,8 @@ import {
   Lock,
   ArrowRight,
   ShieldAlert,
-  Key
+  Key,
+  Users
 } from 'lucide-react';
 
 interface Zone {
@@ -30,10 +31,12 @@ interface Zone {
   created_on: string;
   tokenId?: string;
   tokenLabel?: string;
+  isShared?: boolean;
+  ownerUsername?: string;
 }
 
 export default function DashboardPage() {
-  const { tokens, activeToken, verification } = useToken();
+  const { tokens, activeToken, verification, isLoading: tokensLoading } = useToken();
   const [zones, setZones] = useState<Zone[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -43,8 +46,6 @@ export default function DashboardPage() {
   const [statusFilter, setStatusFilter] = useState('all'); // all, active, pending
 
   const fetchZones = useCallback(async (force = false) => {
-    if (tokens.length === 0) return;
-    
     setLoading(true);
     setError('');
     try {
@@ -62,15 +63,13 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [tokens.length]);
+  }, []);
 
   useEffect(() => {
-    if (tokens.length > 0) {
+    if (!tokensLoading) {
       fetchZones(false);
-    } else {
-      setZones([]);
     }
-  }, [tokens.length, fetchZones]);
+  }, [tokensLoading, tokens.length, fetchZones]);
 
   // Filter logic
   const filteredZones = zones.filter((zone) => {
@@ -82,8 +81,18 @@ export default function DashboardPage() {
     return matchesSearch && matchesStatus;
   });
 
-  // Render when no tokens are configured at all
-  if (tokens.length === 0) {
+  // Render loading state if tokens are loading
+  if (tokensLoading) {
+    return (
+      <div className="py-24 flex flex-col items-center justify-center gap-3 text-zinc-500 animate-fade-in">
+        <Loader2 className="w-10 h-10 animate-spin text-orange-500" />
+        <span className="text-sm">Loading dashboard...</span>
+      </div>
+    );
+  }
+
+  // Render when no tokens are configured at all AND no zones are found (neither owned nor shared)
+  if (tokens.length === 0 && zones.length === 0 && !loading) {
     return (
       <div className="max-w-xl mx-auto py-16 flex flex-col items-center justify-center text-center gap-6 animate-fade-in">
         <div className="bg-orange-500/10 p-5 rounded-full border border-orange-500/20 text-orange-500">
@@ -234,7 +243,7 @@ export default function DashboardPage() {
                     <span className="font-bold text-zinc-100 truncate text-base group-hover:text-orange-500 transition-colors">
                       {zone.name}
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className={`text-[9px] font-bold tracking-wider uppercase px-2 py-0.5 rounded-full border ${
                         zone.status === 'active'
                           ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
@@ -245,6 +254,12 @@ export default function DashboardPage() {
                       <span className="text-[11px] text-zinc-500 font-medium">
                         {zone.type === 'full' ? 'Full DNS Setup' : 'CNAME Setup'}
                       </span>
+                      {zone.isShared && (
+                        <span className="text-[9px] font-bold tracking-wider uppercase px-2 py-0.5 rounded-full border bg-blue-500/10 border-blue-500/20 text-blue-400 flex items-center gap-1">
+                          <Users className="w-2.5 h-2.5 text-blue-400" />
+                          <span>Shared by {zone.ownerUsername}</span>
+                        </span>
+                      )}
                     </div>
                   </div>
 

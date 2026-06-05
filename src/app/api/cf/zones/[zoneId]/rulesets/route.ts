@@ -29,7 +29,7 @@ export async function GET(
     const { searchParams } = new URL(request.url);
     const tokenIdParam = searchParams.get('tokenId') || undefined;
 
-    const { client } = await getCloudflareClient(tokenIdParam, zoneId);
+    const { client } = await getCloudflareClient(tokenIdParam, zoneId, 'rules');
 
     const [cacheRuleset, securityRuleset] = await Promise.all([
       getRulesetByPhase(client, zoneId, 'http_request_cache_settings'),
@@ -73,7 +73,7 @@ export async function POST(
       );
     }
 
-    const { client } = await getCloudflareClient(tokenId, zoneId);
+    const { client } = await getCloudflareClient(tokenId, zoneId, 'rules');
     
     // 1. Find the existing ruleset for this phase
     const ruleset = await getRulesetByPhase(client, zoneId, phase);

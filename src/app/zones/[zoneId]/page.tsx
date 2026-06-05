@@ -39,6 +39,7 @@ interface ZoneInfo {
   development_mode: number;
   name_servers: string[];
   original_name_servers: string[];
+  permissions?: string[];
 }
 
 interface DnsRecord {
@@ -69,7 +70,6 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
   const zoneId = resolvedParams.zoneId;
 
   const router = useRouter();
-  const { activeToken } = useToken();
 
   const [activeTab, setActiveTab] = useState<'overview' | 'dns' | 'cache' | 'rules'>('overview');
 
@@ -208,7 +208,6 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
 
   // Initialize and load everything
   const loadAllData = useCallback(async () => {
-    if (!activeToken) return;
     setLoading(true);
     setError('');
     
@@ -220,7 +219,7 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
     ]);
     
     setLoading(false);
-  }, [activeToken, fetchZoneData, fetchDnsRecords, fetchCacheSettings, fetchRulesets]);
+  }, [fetchZoneData, fetchDnsRecords, fetchCacheSettings, fetchRulesets]);
 
   useEffect(() => {
     loadAllData();
@@ -228,6 +227,10 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
 
   // Toggle Development Mode
   const handleToggleDevMode = async () => {
+    if (!zone || !zone.permissions || !zone.permissions.includes('cache')) {
+      setError('Access denied: You do not have permission to modify cache settings.');
+      return;
+    }
     setDevModeLoading(true);
     const newValue = devMode === 'on' ? 'off' : 'on';
     try {
@@ -249,6 +252,10 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
 
   // Cache Purging Actions
   const handlePurge = async (purgeEverything: boolean) => {
+    if (!zone || !zone.permissions || !zone.permissions.includes('cache')) {
+      setError('Access denied: You do not have permission to modify cache settings.');
+      return;
+    }
     setIsPurging(true);
     setError('');
     
@@ -286,6 +293,10 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
   // DNS CRUD Submissions
   const handleDnsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!zone || !zone.permissions || !zone.permissions.includes('dns')) {
+      setError('Access denied: You do not have permission to modify DNS records.');
+      return;
+    }
     if (!dnsName || !dnsContent) {
       setError('Name and Content are required');
       return;
@@ -327,6 +338,10 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
   };
 
   const handleDnsDelete = async (id: string) => {
+    if (!zone || !zone.permissions || !zone.permissions.includes('dns')) {
+      setError('Access denied: You do not have permission to modify DNS records.');
+      return;
+    }
     if (!confirm('Are you sure you want to delete this DNS record?')) return;
     setError('');
 
@@ -367,6 +382,10 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
   // Rule (Cache/Security) Submissions
   const handleRuleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!zone || !zone.permissions || !zone.permissions.includes('rules')) {
+      setError('Access denied: You do not have permission to manage rules.');
+      return;
+    }
     if (!ruleExpr) {
       setError('Rule Expression is required');
       return;
@@ -424,6 +443,10 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
   };
 
   const handleRuleDelete = async (phase: any, id: string) => {
+    if (!zone || !zone.permissions || !zone.permissions.includes('rules')) {
+      setError('Access denied: You do not have permission to manage rules.');
+      return;
+    }
     if (!confirm('Are you sure you want to delete this rule?')) return;
     setError('');
 
@@ -449,6 +472,10 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
 
   const handleRuleBulkDelete = async (phase: 'http_request_cache_settings' | 'http_request_firewall_custom', ids: string[]) => {
     if (ids.length === 0) return;
+    if (!zone || !zone.permissions || !zone.permissions.includes('rules')) {
+      setError('Access denied: You do not have permission to manage rules.');
+      return;
+    }
     if (!confirm(`Are you sure you want to delete ${ids.length} selected rule(s)?`)) return;
     setError('');
 
@@ -600,6 +627,10 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
 
   const handleCopyRules = async () => {
     if (selectedRulesToCopy.length === 0) return;
+    if (!zone || !zone.permissions || !zone.permissions.includes('rules')) {
+      setError('Access denied: You do not have permission to manage rules.');
+      return;
+    }
     setCopyActionLoading(true);
     setError('');
 
@@ -653,11 +684,6 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
     r.content.toLowerCase().includes(dnsSearch.toLowerCase()) ||
     r.type.toLowerCase().includes(dnsSearch.toLowerCase())
   );
-
-  if (!activeToken) {
-    router.push('/');
-    return null;
-  }
 
   return (
     <div className="max-w-6xl mx-auto flex flex-col gap-6 animate-fade-in relative pb-12">
@@ -723,27 +749,35 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       <div className="flex border-b border-zinc-800 gap-1 overflow-x-auto pb-px">
         {[
           { id: 'overview', label: 'Overview', icon: Globe },
-          { id: 'dns', label: 'DNS Manager', icon: Server },
-          { id: 'cache', label: 'Cache Control', icon: Settings },
-          { id: 'rules', label: 'Rules & WAF', icon: Shield },
+          { id: 'dns', label: 'DNS Manager', icon: Server, permission: 'dns' },
+          { id: 'cache', label: 'Cache Control', icon: Settings, permission: 'cache' },
+          { id: 'rules', label: 'Rules & WAF', icon: Shield, permission: 'rules' },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
+          const hasPerm = !tab.permission || (!!zone?.permissions && zone.permissions.includes(tab.permission));
           return (
             <button
               key={tab.id}
               onClick={() => {
+                if (!hasPerm) {
+                  setError(`Access denied: You do not have permissions to access ${tab.label}.`);
+                  return;
+                }
                 setError('');
                 setActiveTab(tab.id as any);
               }}
               className={`flex items-center gap-2 px-5 py-3 border-b-2 font-medium text-sm transition-all whitespace-nowrap cursor-pointer ${
-                active
+                !hasPerm
+                  ? 'border-transparent text-zinc-600 cursor-not-allowed opacity-50'
+                  : active
                   ? 'border-orange-500 text-orange-500'
                   : 'border-transparent text-zinc-400 hover:text-zinc-200'
               }`}
             >
               <Icon className="w-4 h-4" />
               <span>{tab.label}</span>
+              {!hasPerm && <Lock className="w-3 h-3 text-zinc-650 ml-1" />}
             </button>
           );
         })}
@@ -836,7 +870,7 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
           )}
 
           {/* TAB 2: DNS MANAGER */}
-          {activeTab === 'dns' && (
+          {activeTab === 'dns' && zone?.permissions?.includes('dns') && (
             <div className="bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-6">
               <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4">
                 <div className="relative flex-1 max-w-md">
@@ -933,7 +967,7 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
           )}
 
           {/* TAB 3: CACHE CONTROL */}
-          {activeTab === 'cache' && (
+          {activeTab === 'cache' && zone?.permissions?.includes('cache') && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 animate-fade-in">
               {/* Purge Cache Panel */}
               <div className="lg:col-span-2 bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-6">
@@ -1049,7 +1083,7 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
           )}
 
           {/* TAB 4: RULES & WAF */}
-          {activeTab === 'rules' && (
+          {activeTab === 'rules' && zone?.permissions?.includes('rules') && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 animate-fade-in">
               {/* Cache Rules Panel */}
               <div className="bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-5">

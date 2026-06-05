@@ -62,6 +62,7 @@ export function getDb(): Promise<Database> {
         to_user_id TEXT NOT NULL,
         share_type TEXT NOT NULL,
         target_id TEXT,
+        permissions TEXT DEFAULT 'dns,cache,rules',
         created_at TEXT DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (from_user_id) REFERENCES users (id) ON DELETE CASCADE,
         FOREIGN KEY (to_user_id) REFERENCES users (id) ON DELETE CASCADE
@@ -81,6 +82,13 @@ export function getDb(): Promise<Database> {
     // Perform a dynamic table migration to add owner_user_id if migrating from old db schema
     try {
       await db.exec('ALTER TABLE tokens ADD COLUMN owner_user_id TEXT REFERENCES users(id) ON DELETE CASCADE');
+    } catch (e) {
+      // Column already exists, safe to ignore
+    }
+
+    // Perform dynamic migration for shares table permissions column
+    try {
+      await db.exec("ALTER TABLE shares ADD COLUMN permissions TEXT DEFAULT 'dns,cache,rules'");
     } catch (e) {
       // Column already exists, safe to ignore
     }

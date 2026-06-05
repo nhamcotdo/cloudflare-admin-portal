@@ -16,7 +16,7 @@ export async function GET() {
 
     // 1. Shares created by me
     const sharedByMe = await db.all(
-      `SELECT s.id, s.share_type, s.target_id, s.created_at,
+      `SELECT s.id, s.share_type, s.target_id, s.permissions, s.created_at,
               u.username as shared_with,
               CASE 
                 WHEN s.share_type = 'domain' THEN (SELECT name FROM zones WHERE id = s.target_id)
@@ -32,7 +32,7 @@ export async function GET() {
 
     // 2. Shares received by me
     const sharedWithMe = await db.all(
-      `SELECT s.id, s.share_type, s.target_id, s.created_at,
+      `SELECT s.id, s.share_type, s.target_id, s.permissions, s.created_at,
               u.username as shared_by,
               CASE 
                 WHEN s.share_type = 'domain' THEN (SELECT name FROM zones WHERE id = s.target_id)
@@ -63,13 +63,23 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
     }
 
-    const { toUsername, shareType, targetId, targetIds } = await request.json();
+    const { toUsername, shareType, targetId, targetIds, permissions } = await request.json();
 
     if (!toUsername || !shareType) {
       return NextResponse.json(
         { error: 'toUsername and shareType are required' },
         { status: 400 }
       );
+    }
+
+    let permissionsStr = 'dns,cache,rules';
+    if (Array.isArray(permissions)) {
+      if (permissions.length === 0) {
+        return NextResponse.json({ error: 'At least one permission must be selected' }, { status: 400 });
+      }
+      permissionsStr = permissions.join(',');
+    } else if (typeof permissions === 'string' && permissions.trim() !== '') {
+      permissionsStr = permissions;
     }
 
     let targets: string[] = [];
@@ -124,9 +134,9 @@ export async function POST(request: Request) {
       // Insert the new share
       const id = crypto.randomUUID();
       await db.run(
-        `INSERT INTO shares (id, from_user_id, to_user_id, share_type, target_id)
-         VALUES (?, ?, ?, ?, NULL)`,
-        [id, session.userId, recipient.id, 'all']
+        `INSERT INTO shares (id, from_user_id, to_user_id, share_type, target_id, permissions)
+         VALUES (?, ?, ?, ?, NULL, ?)`,
+        [id, session.userId, recipient.id, 'all', permissionsStr]
       );
 
       // Audit Log
@@ -134,7 +144,7 @@ export async function POST(request: Request) {
         session.userId,
         session.username,
         'SHARE_CREATE',
-        `Shared all resources with user ${toUsername.trim()}.`,
+        `Shared all resources with user ${toUsername.trim()} (permissions: ${permissionsStr}).`,
         request
       );
     } else {
@@ -158,9 +168,9 @@ export async function POST(request: Request) {
           if (!existingShare) {
             const id = crypto.randomUUID();
             await db.run(
-              `INSERT INTO shares (id, from_user_id, to_user_id, share_type, target_id)
-               VALUES (?, ?, ?, ?, ?)`,
-              [id, session.userId, recipient.id, shareType, tid]
+              `INSERT INTO shares (id, from_user_id, to_user_id, share_type, target_id, permissions)
+               VALUES (?, ?, ?, ?, ?, ?)`,
+              [id, session.userId, recipient.id, shareType, tid, permissionsStr]
             );
             newlySharedCount++;
           }
@@ -183,7 +193,7 @@ export async function POST(request: Request) {
         session.userId,
         session.username,
         'SHARE_CREATE',
-        `Shared ${newlySharedCount} ${shareType === 'domain' ? 'domain(s)' : 'token(s)'} with user ${toUsername.trim()} (targets: ${validTargets.join(', ')}).`,
+        `Shared ${newlySharedCount} ${shareType === 'domain' ? 'domain(s)' : 'token(s)'} with user ${toUsername.trim()} (targets: ${validTargets.join(', ')}, permissions: ${permissionsStr}).`,
         request
       );
     }

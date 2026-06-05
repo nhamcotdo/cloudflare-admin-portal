@@ -14,7 +14,7 @@ export async function GET(
     }
 
     const { zoneId } = await params;
-    const client = await getActiveCloudflareClient(zoneId);
+    const client = await getActiveCloudflareClient(zoneId, 'dns');
     const records = [];
     
     // Auto-paginate DNS records
@@ -64,7 +64,7 @@ export async function POST(
       );
     }
     
-    const client = await getActiveCloudflareClient(zoneId);
+    const client = await getActiveCloudflareClient(zoneId, 'dns');
     const record = await client.dns.records.create({
       zone_id: zoneId,
       type,
@@ -106,7 +106,7 @@ export async function PUT(
       );
     }
     
-    const client = await getActiveCloudflareClient(zoneId);
+    const client = await getActiveCloudflareClient(zoneId, 'dns');
     
     const record = await client.dns.records.edit(id, {
       zone_id: zoneId,
@@ -149,7 +149,7 @@ export async function DELETE(
       );
     }
     
-    const client = await getActiveCloudflareClient(zoneId);
+    const client = await getActiveCloudflareClient(zoneId, 'dns');
     await client.dns.records.delete(id, {
       zone_id: zoneId,
     });

@@ -78,6 +78,7 @@ export default function TokensPage() {
   const [shareType, setShareType] = useState<'domain' | 'token' | 'all'>('domain');
   const [targetId, setTargetId] = useState('');
   const [selectedDomainIds, setSelectedDomainIds] = useState<string[]>([]);
+  const [selectedPermissions, setSelectedPermissions] = useState<string[]>(['dns', 'cache', 'rules']);
   const [myZones, setMyZones] = useState<Zone[]>([]);
   const [shareError, setShareError] = useState('');
   const [shareSuccess, setShareSuccess] = useState('');
@@ -269,11 +270,17 @@ export default function TokensPage() {
       return;
     }
 
+    if (selectedPermissions.length === 0) {
+      setShareError('Please select at least one permission.');
+      return;
+    }
+
     setSharingActionLoading(true);
     try {
       const payload: any = {
         toUsername,
         shareType,
+        permissions: selectedPermissions,
       };
 
       if (shareType === 'domain') {
@@ -294,6 +301,7 @@ export default function TokensPage() {
       } else {
         setShareSuccess('Resource shared successfully!');
         setSelectedDomainIds([]);
+        setSelectedPermissions(['dns', 'cache', 'rules']);
         fetchShares();
       }
     } catch (err: any) {
@@ -672,6 +680,40 @@ export default function TokensPage() {
                   </div>
                 )}
 
+                {/* Permissions Selection */}
+                <div className="flex flex-col gap-1.5 border-t border-zinc-850 pt-3">
+                  <label className="text-xs font-semibold text-zinc-400">Permissions Granted</label>
+                  <div className="flex flex-col gap-2 bg-zinc-950 border border-zinc-800 rounded-xl p-3">
+                    {[
+                      { id: 'dns', label: 'Manage DNS', desc: 'Add, edit, delete DNS records' },
+                      { id: 'cache', label: 'Manage Cache', desc: 'Purge cache, toggle Dev Mode' },
+                      { id: 'rules', label: 'Manage Rules & WAF', desc: 'Create and edit Cache & Security rules' },
+                    ].map((p) => {
+                      const isChecked = selectedPermissions.includes(p.id);
+                      return (
+                        <label key={p.id} className="flex items-start gap-2.5 cursor-pointer py-0.5 select-none">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedPermissions([...selectedPermissions, p.id]);
+                              } else {
+                                setSelectedPermissions(selectedPermissions.filter(id => id !== p.id));
+                              }
+                            }}
+                            className="rounded border-zinc-800 text-orange-500 focus:ring-orange-500 focus:ring-offset-zinc-950 bg-zinc-900 cursor-pointer mt-0.5"
+                          />
+                          <div className="flex flex-col">
+                            <span className="text-xs font-semibold text-zinc-300">{p.label}</span>
+                            <span className="text-[10px] text-zinc-550">{p.desc}</span>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 {shareError && (
                   <div className="flex items-start gap-2 bg-rose-500/10 border border-rose-500/20 text-rose-500 text-xs p-3 rounded-lg">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -723,6 +765,7 @@ export default function TokensPage() {
                             <th className="p-3">User</th>
                             <th className="p-3">Share Type</th>
                             <th className="p-3">Target</th>
+                            <th className="p-3">Permissions</th>
                             <th className="p-3 w-20 text-right">Revoke</th>
                           </tr>
                         </thead>
@@ -742,6 +785,19 @@ export default function TokensPage() {
                                 </span>
                               </td>
                               <td className="p-3 font-mono text-zinc-400">{s.target_name || 'All'}</td>
+                              <td className="p-3">
+                                <div className="flex flex-wrap gap-1">
+                                  {s.permissions ? (
+                                    s.permissions.split(',').map((p: string) => (
+                                      <span key={p} className="text-[9px] font-semibold bg-zinc-900 border border-zinc-800 px-1.5 py-0.5 rounded text-zinc-400 capitalize">
+                                        {p === 'rules' ? 'WAF/Rules' : p}
+                                      </span>
+                                    ))
+                                  ) : (
+                                    <span className="text-[9px] text-zinc-650">None</span>
+                                  )}
+                                </div>
+                              </td>
                               <td className="p-3 text-right">
                                 <button
                                   onClick={() => handleRevokeShare(s.id)}
@@ -775,6 +831,7 @@ export default function TokensPage() {
                             <th className="p-3">Owner</th>
                             <th className="p-3">Share Type</th>
                             <th className="p-3">Target</th>
+                            <th className="p-3">Permissions</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-zinc-850">
@@ -793,6 +850,19 @@ export default function TokensPage() {
                                 </span>
                               </td>
                               <td className="p-3 font-mono text-zinc-400">{s.target_name || 'All'}</td>
+                              <td className="p-3">
+                                <div className="flex flex-wrap gap-1">
+                                  {s.permissions ? (
+                                    s.permissions.split(',').map((p: string) => (
+                                      <span key={p} className="text-[9px] font-semibold bg-zinc-900 border border-zinc-800 px-1.5 py-0.5 rounded text-zinc-400 capitalize">
+                                        {p === 'rules' ? 'WAF/Rules' : p}
+                                      </span>
+                                    ))
+                                  ) : (
+                                    <span className="text-[9px] text-zinc-650">None</span>
+                                  )}
+                                </div>
+                              </td>
                             </tr>
                           ))}
                         </tbody>

@@ -101,7 +101,16 @@ export async function GET(request: Request) {
     const accessibleZones = await db.all(
       `SELECT z.*, t.label as tokenLabel, 
               CASE WHEN t.owner_user_id = ? THEN 0 ELSE 1 END as is_shared,
-              u.username as owner_username
+              u.username as owner_username,
+              (
+                SELECT group_concat(s.permissions) FROM shares s
+                WHERE s.to_user_id = ?
+                AND (
+                  (s.share_type = 'domain' AND s.target_id = z.id)
+                  OR (s.share_type = 'token' AND s.target_id = t.id)
+                  OR (s.share_type = 'all' AND s.from_user_id = t.owner_user_id)
+                )
+              ) as shared_permissions
        FROM zones z
        JOIN tokens t ON z.token_id = t.id
        JOIN users u ON t.owner_user_id = u.id
@@ -116,23 +125,36 @@ export async function GET(request: Request) {
             )
           )
        ORDER BY z.name ASC`,
-      [session.userId, session.userId, session.userId]
+      [session.userId, session.userId, session.userId, session.userId]
     );
 
-    const formattedZones = accessibleZones.map((z) => ({
-      id: z.id,
-      name: z.name,
-      status: z.status,
-      paused: !!z.paused,
-      type: z.type,
-      development_mode: z.development_mode,
-      name_servers: JSON.parse(z.name_servers || '[]'),
-      original_name_servers: JSON.parse(z.original_name_servers || '[]'),
-      tokenId: z.token_id,
-      tokenLabel: z.tokenLabel,
-      isShared: !!z.is_shared,
-      ownerUsername: z.owner_username,
-    }));
+    const formattedZones = accessibleZones.map((z) => {
+      let permissions: string[] = ['dns', 'cache', 'rules'];
+      if (z.is_shared) {
+        if (z.shared_permissions) {
+          const rawPerms = z.shared_permissions.split(',');
+          permissions = Array.from(new Set(rawPerms.map((p: string) => p.trim()).filter(Boolean)));
+        } else {
+          permissions = [];
+        }
+      }
+
+      return {
+        id: z.id,
+        name: z.name,
+        status: z.status,
+        paused: !!z.paused,
+        type: z.type,
+        development_mode: z.development_mode,
+        name_servers: JSON.parse(z.name_servers || '[]'),
+        original_name_servers: JSON.parse(z.original_name_servers || '[]'),
+        tokenId: z.token_id,
+        tokenLabel: z.tokenLabel,
+        isShared: !!z.is_shared,
+        ownerUsername: z.owner_username,
+        permissions,
+      };
+    });
 
     return NextResponse.json(formattedZones);
   } catch (error: any) {

@@ -9,7 +9,11 @@ import { getSessionUser } from './auth';
  * If zoneId is provided, looks up the token owning that zone after verifying user access.
  * Otherwise, falls back to the logged-in user's active token.
  */
-export async function getCloudflareClient(tokenId?: string, zoneId?: string): Promise<{ client: Cloudflare; tokenId: string }> {
+export async function getCloudflareClient(
+  tokenId?: string, 
+  zoneId?: string, 
+  requiredPermission?: 'dns' | 'cache' | 'rules'
+): Promise<{ client: Cloudflare; tokenId: string }> {
   const session = await getSessionUser();
   if (!session) {
     throw new Error('Unauthorized: No valid login session.');
@@ -25,10 +29,23 @@ export async function getCloudflareClient(tokenId?: string, zoneId?: string): Pr
       `SELECT t.id, t.token FROM tokens t
        WHERE t.id = ? AND (
          t.owner_user_id = ?
-         OR EXISTS (SELECT 1 FROM shares WHERE to_user_id = ? AND share_type = 'token' AND target_id = t.id)
-         OR EXISTS (SELECT 1 FROM shares WHERE to_user_id = ? AND share_type = 'all' AND from_user_id = t.owner_user_id)
+         OR EXISTS (
+           SELECT 1 FROM shares s 
+           WHERE s.to_user_id = ? AND s.share_type = 'token' AND s.target_id = t.id
+           AND (? IS NULL OR ',' || s.permissions || ',' LIKE '%,' || ? || ',%')
+         )
+         OR EXISTS (
+           SELECT 1 FROM shares s 
+           WHERE s.to_user_id = ? AND s.share_type = 'all' AND s.from_user_id = t.owner_user_id
+           AND (? IS NULL OR ',' || s.permissions || ',' LIKE '%,' || ? || ',%')
+         )
        )`,
-      [tokenId, currentUserId, currentUserId, currentUserId]
+      [
+        tokenId, 
+        currentUserId, 
+        currentUserId, requiredPermission || null, requiredPermission || null,
+        currentUserId, requiredPermission || null, requiredPermission || null
+      ]
     );
   } else if (zoneId) {
     // Check if zone is owned by user or shared with them
@@ -45,9 +62,10 @@ export async function getCloudflareClient(tokenId?: string, zoneId?: string): Pr
              OR (s.share_type = 'token' AND s.target_id = t.id)
              OR (s.share_type = 'all' AND s.from_user_id = t.owner_user_id)
            )
+           AND (? IS NULL OR ',' || s.permissions || ',' LIKE '%,' || ? || ',%')
          )
        )`,
-      [zoneId, currentUserId, currentUserId]
+      [zoneId, currentUserId, currentUserId, requiredPermission || null, requiredPermission || null]
     );
   } else {
     // Fallback to current user's active token
@@ -58,7 +76,11 @@ export async function getCloudflareClient(tokenId?: string, zoneId?: string): Pr
   }
   
   if (!tokenRow) {
-    throw new Error('Access denied: You do not have permissions for this resource or token.');
+    throw new Error(
+      requiredPermission 
+        ? `Access denied: You do not have '${requiredPermission}' permission for this resource.` 
+        : 'Access denied: You do not have permissions for this resource or token.'
+    );
   }
   
   // Decrypt the token for the API client
@@ -75,7 +97,7 @@ export async function getCloudflareClient(tokenId?: string, zoneId?: string): Pr
  * Retrieves the currently active Cloudflare SDK client for the current user.
  * Optionally looks up the token associated with a specific zoneId.
  */
-export async function getActiveCloudflareClient(zoneId?: string): Promise<Cloudflare> {
-  const { client } = await getCloudflareClient(undefined, zoneId);
+export async function getActiveCloudflareClient(zoneId?: string, requiredPermission?: 'dns' | 'cache' | 'rules'): Promise<Cloudflare> {
+  const { client } = await getCloudflareClient(undefined, zoneId, requiredPermission);
   return client;
 }
