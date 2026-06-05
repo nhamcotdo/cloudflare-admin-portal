@@ -124,6 +124,8 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
   const [copySourceRulesLoading, setCopySourceRulesLoading] = useState(false);
   const [copyActionLoading, setCopyActionLoading] = useState(false);
   const [selectedRulesToCopy, setSelectedRulesToCopy] = useState<string[]>([]);
+  const [selectedCacheRuleIds, setSelectedCacheRuleIds] = useState<string[]>([]);
+  const [selectedSecurityRuleIds, setSelectedSecurityRuleIds] = useState<string[]>([]);
 
   // Rule Live Validation State
   const [ruleValidationError, setRuleValidationError] = useState<string | null>(null);
@@ -197,10 +199,12 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       
       setCacheRules(data.cacheRuleset?.rules || []);
       setSecurityRules(data.securityRuleset?.rules || []);
+      setSelectedCacheRuleIds([]);
+      setSelectedSecurityRuleIds([]);
     } catch (err: any) {
       setError(err.message || 'Failed to load Cache/Security Rules');
     }
-  }, [zoneId]);
+  }, [zoneId, setSelectedCacheRuleIds, setSelectedSecurityRuleIds]);
 
   // Initialize and load everything
   const loadAllData = useCallback(async () => {
@@ -437,6 +441,36 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       if (!res.ok) throw new Error(data.error || 'Failed to delete rule');
 
       notifySuccess('Rule deleted and ruleset updated');
+      fetchRulesets();
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  const handleRuleBulkDelete = async (phase: 'http_request_cache_settings' | 'http_request_firewall_custom', ids: string[]) => {
+    if (ids.length === 0) return;
+    if (!confirm(`Are you sure you want to delete ${ids.length} selected rule(s)?`)) return;
+    setError('');
+
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/rulesets`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phase,
+          action: 'bulk_delete',
+          ruleIds: ids,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to delete rules');
+
+      notifySuccess('Selected rules deleted and ruleset updated');
+      if (phase === 'http_request_cache_settings') {
+        setSelectedCacheRuleIds([]);
+      } else {
+        setSelectedSecurityRuleIds([]);
+      }
       fetchRulesets();
     } catch (err: any) {
       setError(err.message);
@@ -1015,7 +1049,30 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                     </p>
                   </div>
                   
-                  <div className="flex gap-2 shrink-0">
+                  <div className="flex gap-2 shrink-0 items-center">
+                    {cacheRules.length > 0 && (
+                      <button
+                        onClick={() => {
+                          if (selectedCacheRuleIds.length === cacheRules.length) {
+                            setSelectedCacheRuleIds([]);
+                          } else {
+                            setSelectedCacheRuleIds(cacheRules.map(r => r.id).filter(Boolean) as string[]);
+                          }
+                        }}
+                        className="bg-zinc-950 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-zinc-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer"
+                      >
+                        {selectedCacheRuleIds.length === cacheRules.length ? 'Deselect All' : 'Select All'}
+                      </button>
+                    )}
+                    {selectedCacheRuleIds.length > 0 && (
+                      <button
+                        onClick={() => handleRuleBulkDelete('http_request_cache_settings', selectedCacheRuleIds)}
+                        className="flex items-center gap-1 bg-rose-950/35 border border-rose-900 hover:bg-rose-900/40 hover:border-rose-700 text-rose-200 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer animate-fade-in"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+                        <span>Delete ({selectedCacheRuleIds.length})</span>
+                      </button>
+                    )}
                     <button
                       onClick={openCopyModal}
                       className="flex items-center gap-1.5 bg-zinc-950 border border-zinc-800 hover:border-orange-500/30 text-zinc-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer"
@@ -1049,41 +1106,62 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                             : 'bg-zinc-950/20 border-zinc-900 opacity-60'
                         }`}
                       >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <span className="font-semibold text-xs text-zinc-300 block truncate">
-                              {rule.description || `Rule #${idx + 1}`}
-                            </span>
-                            <span className="font-mono text-[10px] text-zinc-500 block break-all mt-1 bg-zinc-950 px-2 py-1 rounded border border-zinc-900">
-                              {rule.expression}
-                            </span>
+                        <div className="flex items-start gap-3">
+                          {/* Checkbox */}
+                          <div className="pt-1 shrink-0">
+                            <input 
+                              type="checkbox"
+                              checked={selectedCacheRuleIds.includes(rule.id)}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedCacheRuleIds(prev => [...prev, rule.id]);
+                                } else {
+                                  setSelectedCacheRuleIds(prev => prev.filter(id => id !== rule.id));
+                                }
+                              }}
+                              className="rounded border-zinc-800 bg-zinc-950 text-orange-500 focus:ring-orange-500 focus:ring-offset-zinc-950 w-4 h-4 cursor-pointer"
+                            />
                           </div>
-                          
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              onClick={() => openRuleModal('http_request_cache_settings', rule)}
-                              className="p-1.5 text-zinc-500 hover:text-zinc-300 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
-                              title="Edit rule"
-                            >
-                              <Edit2 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              onClick={() => handleRuleDelete('http_request_cache_settings', rule.id)}
-                              className="p-1.5 text-zinc-500 hover:text-rose-500 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
-                              title="Delete rule"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+
+                          {/* Rule Content */}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0 flex-1">
+                                <span className="font-semibold text-xs text-zinc-300 block truncate">
+                                  {rule.description || `Rule #${idx + 1}`}
+                                </span>
+                                <span className="font-mono text-[10px] text-zinc-500 block break-all mt-1 bg-zinc-950 px-2 py-1 rounded border border-zinc-900">
+                                  {rule.expression}
+                                </span>
+                              </div>
+                              
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  onClick={() => openRuleModal('http_request_cache_settings', rule)}
+                                  className="p-1.5 text-zinc-500 hover:text-zinc-300 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
+                                  title="Edit rule"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  onClick={() => handleRuleDelete('http_request_cache_settings', rule.id)}
+                                  className="p-1.5 text-zinc-500 hover:text-rose-500 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
+                                  title="Delete rule"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                            
+                            <div className="flex items-center justify-between text-[10px] border-t border-zinc-900/50 pt-2 mt-2.5 text-zinc-500">
+                              <span className="flex items-center gap-1 font-semibold text-orange-500">
+                                <Sliders className="w-3 h-3" />
+                                <span>Action: {rule.action_parameters?.cache ? 'Cache Eligible' : 'Bypass Cache'}</span>
+                              </span>
+                              
+                              <span>{rule.enabled ? 'Active' : 'Disabled'}</span>
+                            </div>
                           </div>
-                        </div>
-                        
-                        <div className="flex items-center justify-between text-[10px] border-t border-zinc-900/50 pt-2 text-zinc-500">
-                          <span className="flex items-center gap-1 font-semibold text-orange-500">
-                            <Sliders className="w-3 h-3" />
-                            <span>Action: {rule.action_parameters?.cache ? 'Cache Eligible' : 'Bypass Cache'}</span>
-                          </span>
-                          
-                          <span>{rule.enabled ? 'Active' : 'Disabled'}</span>
                         </div>
                       </div>
                     ))
@@ -1104,7 +1182,30 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                     </p>
                   </div>
                   
-                  <div className="flex gap-2 shrink-0">
+                  <div className="flex gap-2 shrink-0 items-center">
+                    {securityRules.length > 0 && (
+                      <button
+                        onClick={() => {
+                          if (selectedSecurityRuleIds.length === securityRules.length) {
+                            setSelectedSecurityRuleIds([]);
+                          } else {
+                            setSelectedSecurityRuleIds(securityRules.map(r => r.id).filter(Boolean) as string[]);
+                          }
+                        }}
+                        className="bg-zinc-950 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-zinc-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer"
+                      >
+                        {selectedSecurityRuleIds.length === securityRules.length ? 'Deselect All' : 'Select All'}
+                      </button>
+                    )}
+                    {selectedSecurityRuleIds.length > 0 && (
+                      <button
+                        onClick={() => handleRuleBulkDelete('http_request_firewall_custom', selectedSecurityRuleIds)}
+                        className="flex items-center gap-1 bg-rose-950/35 border border-rose-900 hover:bg-rose-900/40 hover:border-rose-700 text-rose-200 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer animate-fade-in"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+                        <span>Delete ({selectedSecurityRuleIds.length})</span>
+                      </button>
+                    )}
                     <button
                       onClick={openCopyModal}
                       className="flex items-center gap-1.5 bg-zinc-950 border border-zinc-800 hover:border-orange-500/30 text-zinc-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer"
@@ -1138,43 +1239,64 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                             : 'bg-zinc-950/20 border-zinc-900 opacity-60'
                         }`}
                       >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <span className="font-semibold text-xs text-zinc-300 block truncate">
-                              {rule.description || `Rule #${idx + 1}`}
-                            </span>
-                            <span className="font-mono text-[10px] text-zinc-500 block break-all mt-1 bg-zinc-950 px-2 py-1 rounded border border-zinc-900">
-                              {rule.expression}
-                            </span>
+                        <div className="flex items-start gap-3">
+                          {/* Checkbox */}
+                          <div className="pt-1 shrink-0">
+                            <input 
+                              type="checkbox"
+                              checked={selectedSecurityRuleIds.includes(rule.id)}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedSecurityRuleIds(prev => [...prev, rule.id]);
+                                } else {
+                                  setSelectedSecurityRuleIds(prev => prev.filter(id => id !== rule.id));
+                                }
+                              }}
+                              className="rounded border-zinc-800 bg-zinc-950 text-orange-500 focus:ring-orange-500 focus:ring-offset-zinc-950 w-4 h-4 cursor-pointer"
+                            />
                           </div>
-                          
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              onClick={() => openRuleModal('http_request_firewall_custom', rule)}
-                              className="p-1.5 text-zinc-500 hover:text-zinc-300 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
-                              title="Edit rule"
-                            >
-                              <Edit2 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              onClick={() => handleRuleDelete('http_request_firewall_custom', rule.id)}
-                              className="p-1.5 text-zinc-500 hover:text-rose-500 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
-                              title="Delete rule"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+
+                          {/* Rule Content */}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0 flex-1">
+                                <span className="font-semibold text-xs text-zinc-300 block truncate">
+                                  {rule.description || `Rule #${idx + 1}`}
+                                </span>
+                                <span className="font-mono text-[10px] text-zinc-500 block break-all mt-1 bg-zinc-950 px-2 py-1 rounded border border-zinc-900">
+                                  {rule.expression}
+                                </span>
+                              </div>
+                              
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  onClick={() => openRuleModal('http_request_firewall_custom', rule)}
+                                  className="p-1.5 text-zinc-500 hover:text-zinc-300 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
+                                  title="Edit rule"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  onClick={() => handleRuleDelete('http_request_firewall_custom', rule.id)}
+                                  className="p-1.5 text-zinc-500 hover:text-rose-500 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
+                                  title="Delete rule"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                            
+                            <div className="flex items-center justify-between text-[10px] border-t border-zinc-900/50 pt-2 mt-2.5 text-zinc-500">
+                              <span className={`flex items-center gap-1 font-semibold capitalize ${
+                                rule.action === 'block' ? 'text-rose-455' : 'text-amber-500'
+                              }`}>
+                                <Shield className="w-3.5 h-3.5" />
+                                <span>Action: {rule.action}</span>
+                              </span>
+                              
+                              <span>{rule.enabled ? 'Active' : 'Disabled'}</span>
+                            </div>
                           </div>
-                        </div>
-                        
-                        <div className="flex items-center justify-between text-[10px] border-t border-zinc-900/50 pt-2 text-zinc-500">
-                          <span className={`flex items-center gap-1 font-semibold capitalize ${
-                            rule.action === 'block' ? 'text-rose-450' : 'text-amber-500'
-                          }`}>
-                            <Shield className="w-3.5 h-3.5" />
-                            <span>Action: {rule.action}</span>
-                          </span>
-                          
-                          <span>{rule.enabled ? 'Active' : 'Disabled'}</span>
                         </div>
                       </div>
                     ))

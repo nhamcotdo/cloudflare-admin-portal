@@ -153,17 +153,21 @@ export async function POST(
 
       updatedRules[ruleIndex] = updatedRule;
 
-    } else if (action === 'delete') {
-      if (!ruleId) {
-        return NextResponse.json({ error: 'ruleId is required for delete action' }, { status: 400 });
+    } else if (action === 'delete' || action === 'bulk_delete') {
+      let idsToDelete: string[] = [];
+      if (Array.isArray(body.ruleIds)) {
+        idsToDelete = body.ruleIds;
+      } else if (ruleId) {
+        idsToDelete = [ruleId];
       }
-      
-      const ruleIndex = updatedRules.findIndex((r) => r.id === ruleId);
-      if (ruleIndex === -1) {
-        return NextResponse.json({ error: 'Rule not found' }, { status: 404 });
+
+      if (idsToDelete.length === 0) {
+        return NextResponse.json({ error: 'ruleId or ruleIds are required for delete action' }, { status: 400 });
       }
-      
-      updatedRules.splice(ruleIndex, 1);
+
+      const newRules = updatedRules.filter((r) => !idsToDelete.includes(r.id));
+      updatedRules.length = 0;
+      updatedRules.push(...newRules);
       
     } else {
       return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
