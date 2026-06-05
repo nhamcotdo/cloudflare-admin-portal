@@ -1,0 +1,174 @@
+import { NextResponse } from 'next/server';
+import { getActiveCloudflareClient } from '@/lib/cfClient';
+
+// Helper to find ruleset by phase
+async function getRulesetByPhase(client: any, zoneId: string, phase: string) {
+  const rulesets = await client.rulesets.list({ zone_id: zoneId });
+  for await (const ruleset of rulesets) {
+    if (ruleset.phase === phase && ruleset.kind === 'zone') {
+      // Fetch details including rules
+      return await client.rulesets.get(ruleset.id, { zone_id: zoneId });
+    }
+  }
+  return null;
+}
+
+// GET: Fetch rulesets for Cache Rules and Security Custom Rules
+export async function GET(
+  request: Request,
+  { params }: { params: { zoneId: string } }
+) {
+  try {
+    const { zoneId } = params;
+    const client = await getActiveCloudflareClient();
+
+    const [cacheRuleset, securityRuleset] = await Promise.all([
+      getRulesetByPhase(client, zoneId, 'http_request_cache_settings'),
+      getRulesetByPhase(client, zoneId, 'http_request_firewall_custom'),
+    ]);
+
+    return NextResponse.json({
+      cacheRuleset,
+      securityRuleset,
+    });
+  } catch (error: any) {
+    console.error('Error fetching rulesets:', error);
+    return NextResponse.json(
+      { error: error.message || 'Failed to fetch rulesets' },
+      { status: error.status || 500 }
+    );
+  }
+}
+
+// POST: Add, Edit, or Delete rules within a phase ruleset
+export async function POST(
+  request: Request,
+  { params }: { params: { zoneId: string } }
+) {
+  try {
+    const { zoneId } = params;
+    const body = await request.json();
+    const { phase, action, ruleId, ruleData } = body;
+
+    // phase: 'http_request_cache_settings' | 'http_request_firewall_custom'
+    // action: 'add' | 'edit' | 'delete'
+    if (!phase || !action) {
+      return NextResponse.json(
+        { error: 'phase and action are required' },
+        { status: 400 }
+      );
+    }
+
+    const client = await getActiveCloudflareClient();
+    
+    // 1. Find the existing ruleset for this phase
+    let ruleset = await getRulesetByPhase(client, zoneId, phase);
+    let currentRules = ruleset ? ruleset.rules || [] : [];
+
+    let updatedRules = [...currentRules];
+
+    if (action === 'add') {
+      if (!ruleData || !ruleData.expression || !ruleData.action) {
+        return NextResponse.json({ error: 'ruleData with expression and action is required' }, { status: 400 });
+      }
+      
+      const newRule: any = {
+        expression: ruleData.expression,
+        action: ruleData.action,
+        enabled: ruleData.enabled !== false,
+      };
+
+      if (ruleData.description) {
+        newRule.description = ruleData.description;
+      }
+
+      if (ruleData.action_parameters) {
+        newRule.action_parameters = ruleData.action_parameters;
+      }
+
+      updatedRules.push(newRule);
+
+    } else if (action === 'edit') {
+      if (!ruleId) {
+        return NextResponse.json({ error: 'ruleId is required for edit action' }, { status: 400 });
+      }
+      
+      const ruleIndex = updatedRules.findIndex((r) => r.id === ruleId);
+      if (ruleIndex === -1) {
+        return NextResponse.json({ error: 'Rule not found' }, { status: 404 });
+      }
+
+      const existingRule = updatedRules[ruleIndex];
+      const updatedRule = {
+        ...existingRule,
+        expression: ruleData.expression ?? existingRule.expression,
+        action: ruleData.action ?? existingRule.action,
+        enabled: ruleData.enabled ?? existingRule.enabled,
+        description: ruleData.description ?? existingRule.description,
+      };
+
+      if (ruleData.action_parameters) {
+        updatedRule.action_parameters = ruleData.action_parameters;
+      }
+
+      // Remove read-only fields returned by Cloudflare before updating
+      delete (updatedRule as any).id;
+      delete (updatedRule as any).version;
+      delete (updatedRule as any).last_updated;
+      delete (updatedRule as any).ref;
+
+      updatedRules[ruleIndex] = updatedRule;
+
+    } else if (action === 'delete') {
+      if (!ruleId) {
+        return NextResponse.json({ error: 'ruleId is required for delete action' }, { status: 400 });
+      }
+      
+      const ruleIndex = updatedRules.findIndex((r) => r.id === ruleId);
+      if (ruleIndex === -1) {
+        return NextResponse.json({ error: 'Rule not found' }, { status: 404 });
+      }
+      
+      updatedRules.splice(ruleIndex, 1);
+      
+    } else {
+      return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
+    }
+
+    // 2. Deploy the ruleset changes
+    let result;
+    if (ruleset) {
+      // Clean up updatedRules array for Cloudflare ruleset update (API rejects ID/version fields inside the array)
+      const cleanRules = updatedRules.map((r) => {
+        const { id, version, last_updated, ref, ...cleanRule } = r as any;
+        return cleanRule;
+      });
+
+      result = await client.rulesets.update(ruleset.id, {
+        zone_id: zoneId,
+        rules: cleanRules,
+      });
+    } else {
+      // Create new ruleset if none exists
+      const rulesetName = phase === 'http_request_cache_settings' ? 'Cache Rules' : 'WAF Custom Rules';
+      const rulesetDesc = phase === 'http_request_cache_settings' ? 'Zone cache settings rules' : 'Zone WAF custom firewall rules';
+
+      result = await client.rulesets.create({
+        zone_id: zoneId,
+        name: rulesetName,
+        description: rulesetDesc,
+        kind: 'zone',
+        phase: phase,
+        rules: updatedRules,
+      });
+    }
+
+    return NextResponse.json({ success: true, result });
+  } catch (error: any) {
+    console.error('Error modifying ruleset:', error);
+    return NextResponse.json(
+      { error: error.message || 'Failed to modify rules' },
+      { status: error.status || 500 }
+    );
+  }
+}
