@@ -54,7 +54,7 @@ export async function GET() {
   }
 }
 
-// POST: Share a resource with another user
+// POST: Share a resource (or multiple resources) with another user
 export async function POST(request: Request) {
   try {
     const session = await getSessionUser();
@@ -62,7 +62,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
     }
 
-    const { toUsername, shareType, targetId } = await request.json();
+    const { toUsername, shareType, targetId, targetIds } = await request.json();
 
     if (!toUsername || !shareType) {
       return NextResponse.json(
@@ -71,9 +71,16 @@ export async function POST(request: Request) {
       );
     }
 
-    if (shareType !== 'all' && !targetId) {
+    let targets: string[] = [];
+    if (Array.isArray(targetIds)) {
+      targets = targetIds;
+    } else if (targetId) {
+      targets = [targetId];
+    }
+
+    if (shareType !== 'all' && targets.length === 0) {
       return NextResponse.json(
-        { error: 'targetId is required when sharing specific domains or tokens' },
+        { error: 'targetId or targetIds are required when sharing specific domains or tokens' },
         { status: 400 }
       );
     }
@@ -99,27 +106,68 @@ export async function POST(request: Request) {
       );
     }
 
-    // 2. Check for duplicate share
-    const existingShare = await db.get(
-      `SELECT id FROM shares 
-       WHERE from_user_id = ? AND to_user_id = ? AND share_type = ? 
-       AND (target_id = ? OR (target_id IS NULL AND ? IS NULL))`,
-      [session.userId, recipient.id, shareType, targetId, targetId]
-    );
-    if (existingShare) {
-      return NextResponse.json(
-        { error: 'This resource is already shared with this user' },
-        { status: 400 }
+    if (shareType === 'all') {
+      // Check for duplicate share
+      const existingShare = await db.get(
+        `SELECT id FROM shares 
+         WHERE from_user_id = ? AND to_user_id = ? AND share_type = 'all' AND target_id IS NULL`,
+        [session.userId, recipient.id]
       );
-    }
+      if (existingShare) {
+        return NextResponse.json(
+          { error: 'All resources are already shared with this user' },
+          { status: 400 }
+        );
+      }
 
-    // 3. Insert the new share
-    const id = crypto.randomUUID();
-    await db.run(
-      `INSERT INTO shares (id, from_user_id, to_user_id, share_type, target_id)
-       VALUES (?, ?, ?, ?, ?)`,
-      [id, session.userId, recipient.id, shareType, targetId || null]
-    );
+      // Insert the new share
+      const id = crypto.randomUUID();
+      await db.run(
+        `INSERT INTO shares (id, from_user_id, to_user_id, share_type, target_id)
+         VALUES (?, ?, ?, ?, NULL)`,
+        [id, session.userId, recipient.id, 'all']
+      );
+    } else {
+      const validTargets = targets.filter(t => typeof t === 'string' && t.trim() !== '');
+      if (validTargets.length === 0) {
+        return NextResponse.json(
+          { error: 'No valid target IDs provided' },
+          { status: 400 }
+        );
+      }
+
+      let newlySharedCount = 0;
+      await db.run('BEGIN TRANSACTION');
+      try {
+        for (const tid of validTargets) {
+          const existingShare = await db.get(
+            `SELECT id FROM shares 
+             WHERE from_user_id = ? AND to_user_id = ? AND share_type = ? AND target_id = ?`,
+            [session.userId, recipient.id, shareType, tid]
+          );
+          if (!existingShare) {
+            const id = crypto.randomUUID();
+            await db.run(
+              `INSERT INTO shares (id, from_user_id, to_user_id, share_type, target_id)
+               VALUES (?, ?, ?, ?, ?)`,
+              [id, session.userId, recipient.id, shareType, tid]
+            );
+            newlySharedCount++;
+          }
+        }
+        await db.run('COMMIT');
+      } catch (err) {
+        await db.run('ROLLBACK');
+        throw err;
+      }
+
+      if (newlySharedCount === 0) {
+        return NextResponse.json(
+          { error: 'All selected resources are already shared with this user' },
+          { status: 400 }
+        );
+      }
+    }
 
     return NextResponse.json({ success: true, message: 'Resource shared successfully' });
   } catch (error: any) {

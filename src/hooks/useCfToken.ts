@@ -131,6 +131,27 @@ export function useCfToken() {
     }
   };
 
+  // Edit a token
+  const editToken = async (id: string, label?: string, token?: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const res = await fetch('/api/tokens', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, label, token }),
+      });
+      
+      const data = await res.json();
+      if (!res.ok) {
+        return { success: false, error: data.error || 'Failed to update token' };
+      }
+      
+      await fetchTokens();
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err.message || 'Failed to update token' };
+    }
+  };
+
   useEffect(() => {
     fetchTokens();
   }, [fetchTokens]);
@@ -146,5 +167,6 @@ export function useCfToken() {
     addToken,
     setTokenActive,
     deleteToken,
+    editToken,
   };
 }

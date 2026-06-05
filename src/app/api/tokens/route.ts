@@ -94,7 +94,7 @@ export async function POST(request: Request) {
   }
 }
 
-// PUT: Set a specific token as active (only for tokens owned by the user)
+// PUT: Set a specific token as active or edit token metadata (only for tokens owned by the user)
 export async function PUT(request: Request) {
   try {
     const session = await getSessionUser();
@@ -102,7 +102,7 @@ export async function PUT(request: Request) {
       return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
     }
 
-    const { id } = await request.json();
+    const { id, label, token } = await request.json();
     
     if (!id) {
       return NextResponse.json({ error: 'Token ID is required' }, { status: 400 });
@@ -112,19 +112,53 @@ export async function PUT(request: Request) {
     
     // Verify token exists and is owned by the current user
     const tokenExists = await db.get(
-      'SELECT id FROM tokens WHERE id = ? AND owner_user_id = ?',
+      'SELECT id, label, token FROM tokens WHERE id = ? AND owner_user_id = ?',
       [id, session.userId]
     );
     if (!tokenExists) {
       return NextResponse.json({ error: 'Token not found or unauthorized' }, { status: 404 });
     }
-    
-    // Deactivate all tokens owned by the current user
-    await db.run('UPDATE tokens SET is_active = 0 WHERE owner_user_id = ?', [session.userId]);
-    // Activate the chosen token
-    await db.run('UPDATE tokens SET is_active = 1 WHERE id = ? AND owner_user_id = ?', [id, session.userId]);
-    
-    return NextResponse.json({ message: 'Active token updated successfully' });
+
+    if (label !== undefined || token !== undefined) {
+      // Edit token metadata mode
+      const updates: string[] = [];
+      const params: any[] = [];
+
+      if (label !== undefined) {
+        if (!label.trim()) {
+          return NextResponse.json({ error: 'Label cannot be empty' }, { status: 400 });
+        }
+        updates.push('label = ?');
+        params.push(label.trim());
+      }
+
+      if (token !== undefined) {
+        if (!token.trim()) {
+          return NextResponse.json({ error: 'Token value cannot be empty' }, { status: 400 });
+        }
+        const encryptedToken = encrypt(token.trim());
+        updates.push('token = ?');
+        params.push(encryptedToken);
+      }
+
+      if (updates.length > 0) {
+        params.push(id, session.userId);
+        await db.run(
+          `UPDATE tokens SET ${updates.join(', ')} WHERE id = ? AND owner_user_id = ?`,
+          params
+        );
+      }
+      
+      return NextResponse.json({ message: 'Token updated successfully' });
+    } else {
+      // Toggle active token mode
+      // Deactivate all tokens owned by the current user
+      await db.run('UPDATE tokens SET is_active = 0 WHERE owner_user_id = ?', [session.userId]);
+      // Activate the chosen token
+      await db.run('UPDATE tokens SET is_active = 1 WHERE id = ? AND owner_user_id = ?', [id, session.userId]);
+      
+      return NextResponse.json({ message: 'Active token updated successfully' });
+    }
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

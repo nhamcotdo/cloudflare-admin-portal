@@ -14,6 +14,7 @@ interface TokenContextType {
   addToken: (label: string, token: string) => Promise<{ success: boolean; error?: string }>;
   setTokenActive: (id: string) => Promise<{ success: boolean; error?: string }>;
   deleteToken: (id: string) => Promise<{ success: boolean; error?: string }>;
+  editToken: (id: string, label?: string, token?: string) => Promise<{ success: boolean; error?: string }>;
 }
 
 const TokenContext = createContext<TokenContextType | undefined>(undefined);

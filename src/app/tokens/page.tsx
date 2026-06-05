@@ -18,7 +18,8 @@ import {
   Lock,
   User as UserIcon,
   Globe,
-  Settings
+  Settings,
+  Edit
 } from 'lucide-react';
 
 interface Zone {
@@ -33,6 +34,7 @@ export default function TokensPage() {
     addToken, 
     setTokenActive, 
     deleteToken, 
+    editToken,
     isLoading: tokensLoading 
   } = useToken();
 
@@ -48,6 +50,15 @@ export default function TokensPage() {
   const [isTesting, setIsTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [error, setError] = useState('');
+
+  // Edit Token Modal States
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [editingToken, setEditingToken] = useState<any | null>(null);
+  const [editLabel, setEditLabel] = useState('');
+  const [editTokenValue, setEditTokenValue] = useState('');
+  const [showEditTokenValue, setShowEditTokenValue] = useState(false);
+  const [editError, setEditError] = useState('');
+  const [editSuccess, setEditSuccess] = useState('');
 
   // Password Form States
   const [oldPassword, setOldPassword] = useState('');
@@ -66,6 +77,7 @@ export default function TokensPage() {
   const [toUsername, setToUsername] = useState('');
   const [shareType, setShareType] = useState<'domain' | 'token' | 'all'>('domain');
   const [targetId, setTargetId] = useState('');
+  const [selectedDomainIds, setSelectedDomainIds] = useState<string[]>([]);
   const [myZones, setMyZones] = useState<Zone[]>([]);
   const [shareError, setShareError] = useState('');
   const [shareSuccess, setShareSuccess] = useState('');
@@ -130,6 +142,7 @@ export default function TokensPage() {
   useEffect(() => {
     if (shareType === 'domain' && myZones.length > 0) {
       setTargetId(myZones[0].id);
+      setSelectedDomainIds([]);
     } else if (shareType === 'token') {
       // Find my owned tokens
       const myOwnedTokens = tokens.filter((t: any) => !t.is_shared);
@@ -138,8 +151,10 @@ export default function TokensPage() {
       } else {
         setTargetId('');
       }
+      setSelectedDomainIds([]);
     } else {
       setTargetId('');
+      setSelectedDomainIds([]);
     }
   }, [shareType, myZones, tokens]);
 
@@ -244,21 +259,33 @@ export default function TokensPage() {
       return;
     }
 
-    if (shareType !== 'all' && !targetId) {
-      setShareError('Please select a target resource to share.');
+    if (shareType === 'domain' && selectedDomainIds.length === 0) {
+      setShareError('Please select at least one domain to share.');
+      return;
+    }
+
+    if (shareType === 'token' && !targetId) {
+      setShareError('Please select a token to share.');
       return;
     }
 
     setSharingActionLoading(true);
     try {
+      const payload: any = {
+        toUsername,
+        shareType,
+      };
+
+      if (shareType === 'domain') {
+        payload.targetIds = selectedDomainIds;
+      } else if (shareType === 'token') {
+        payload.targetId = targetId;
+      }
+
       const res = await fetch('/api/shares', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          toUsername,
-          shareType,
-          targetId: shareType === 'all' ? undefined : targetId,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       
@@ -266,6 +293,7 @@ export default function TokensPage() {
         setShareError(data.error || 'Failed to share resource');
       } else {
         setShareSuccess('Resource shared successfully!');
+        setSelectedDomainIds([]);
         fetchShares();
       }
     } catch (err: any) {
@@ -514,13 +542,30 @@ export default function TokensPage() {
                           )}
 
                           {!t.is_shared && (
-                            <button
-                              onClick={() => deleteToken(t.id)}
-                              className="p-2 text-zinc-500 hover:text-rose-500 rounded-lg hover:bg-zinc-850/50 transition-colors cursor-pointer"
-                              title="Delete token"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            <>
+                              <button
+                                onClick={() => {
+                                  setEditingToken(t);
+                                  setEditLabel(t.label);
+                                  setEditTokenValue('');
+                                  setShowEditTokenValue(false);
+                                  setEditError('');
+                                  setEditSuccess('');
+                                  setIsEditModalOpen(true);
+                                }}
+                                className="p-2 text-zinc-500 hover:text-orange-500 rounded-lg hover:bg-zinc-850/50 transition-colors cursor-pointer"
+                                title="Edit token"
+                              >
+                                <Edit className="w-4 h-4" />
+                              </button>
+                              <button
+                                onClick={() => deleteToken(t.id)}
+                                className="p-2 text-zinc-500 hover:text-rose-500 rounded-lg hover:bg-zinc-850/50 transition-colors cursor-pointer"
+                                title="Delete token"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
@@ -581,19 +626,32 @@ export default function TokensPage() {
                     </label>
                     
                     {shareType === 'domain' ? (
-                      <select
-                        value={targetId}
-                        onChange={(e) => setTargetId(e.target.value)}
-                        className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-3 py-2.5 text-xs text-zinc-200 focus:outline-none"
-                      >
+                      <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-3 flex flex-col gap-2 max-h-48 overflow-y-auto">
                         {myZones.length === 0 ? (
-                          <option value="">No domains available to share</option>
+                          <span className="text-zinc-550 text-xs">No domains available to share</span>
                         ) : (
-                          myZones.map((z) => (
-                            <option key={z.id} value={z.id}>{z.name}</option>
-                          ))
+                          myZones.map((z) => {
+                            const isChecked = selectedDomainIds.includes(z.id);
+                            return (
+                              <label key={z.id} className="flex items-center gap-2 cursor-pointer py-1 px-1.5 hover:bg-zinc-900 rounded-lg transition-colors text-xs text-zinc-350 select-none">
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setSelectedDomainIds([...selectedDomainIds, z.id]);
+                                    } else {
+                                      setSelectedDomainIds(selectedDomainIds.filter(id => id !== z.id));
+                                    }
+                                  }}
+                                  className="rounded border-zinc-800 text-orange-500 focus:ring-orange-500 focus:ring-offset-zinc-950 bg-zinc-900 cursor-pointer"
+                                />
+                                <span className="truncate">{z.name}</span>
+                              </label>
+                            );
+                          })
                         )}
-                      </select>
+                      </div>
                     ) : (
                       <select
                         value={targetId}
@@ -812,6 +870,125 @@ export default function TokensPage() {
               <span>Update Password</span>
             </button>
           </form>
+        </div>
+      )}
+
+      {/* Edit Token Modal */}
+      {isEditModalOpen && editingToken && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/80 backdrop-blur-sm animate-fade-in">
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 max-w-md w-full flex flex-col gap-4 shadow-2xl relative">
+            <h3 className="text-base font-bold text-zinc-200 flex items-center gap-2">
+              <Key className="w-4 h-4 text-orange-500" />
+              <span>Edit API Token</span>
+            </h3>
+            
+            <p className="text-xs text-zinc-400">
+              Update the label or enter a new token value. Leave the token field blank if you only want to update the label.
+            </p>
+
+            <form onSubmit={async (e) => {
+              e.preventDefault();
+              setEditError('');
+              setEditSuccess('');
+              
+              if (!editLabel.trim()) {
+                setEditError('Label cannot be empty');
+                return;
+              }
+
+              setIsSubmitting(true);
+              try {
+                const labelParam = editLabel.trim() !== editingToken.label ? editLabel.trim() : undefined;
+                const tokenParam = editTokenValue.trim() ? editTokenValue.trim() : undefined;
+
+                if (labelParam === undefined && tokenParam === undefined) {
+                  setEditSuccess('No changes detected');
+                  setTimeout(() => {
+                    setIsEditModalOpen(false);
+                  }, 1000);
+                  setIsSubmitting(false);
+                  return;
+                }
+
+                const res = await editToken(editingToken.id, labelParam, tokenParam);
+                if (res.success) {
+                  setEditSuccess('Token updated successfully!');
+                  setTimeout(() => {
+                    setIsEditModalOpen(false);
+                  }, 1500);
+                } else {
+                  setEditError(res.error || 'Failed to update token');
+                }
+              } catch (err: any) {
+                setEditError(err.message || 'An error occurred.');
+              } finally {
+                setIsSubmitting(false);
+              }
+            }} className="flex flex-col gap-4">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-zinc-400">Token Label</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Production Zones"
+                  value={editLabel}
+                  onChange={(e) => setEditLabel(e.target.value)}
+                  className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-4 py-2.5 text-sm text-zinc-100 placeholder-zinc-650 focus:outline-none transition-colors"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-zinc-400">Cloudflare Token (Optional)</label>
+                <div className="relative">
+                  <input
+                    type={showEditTokenValue ? 'text' : 'password'}
+                    placeholder="Leave blank to keep existing token"
+                    value={editTokenValue}
+                    onChange={(e) => setEditTokenValue(e.target.value)}
+                    className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl pl-4 pr-10 py-2.5 w-full text-sm text-zinc-100 placeholder-zinc-650 focus:outline-none transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowEditTokenValue(!showEditTokenValue)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300"
+                  >
+                    {showEditTokenValue ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {editError && (
+                <div className="flex items-start gap-2 bg-rose-500/10 border border-rose-500/20 text-rose-500 text-xs p-3 rounded-lg">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{editError}</span>
+                </div>
+              )}
+
+              {editSuccess && (
+                <div className="flex items-start gap-2 bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 text-xs p-3 rounded-lg">
+                  <CheckCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{editSuccess}</span>
+                </div>
+              )}
+
+              <div className="flex gap-2 justify-end mt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsEditModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-zinc-800 hover:bg-zinc-800 text-xs font-semibold text-zinc-300 transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white px-4 py-2 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Save Changes</span>
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>
