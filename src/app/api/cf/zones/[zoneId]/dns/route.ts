@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getActiveCloudflareClient } from '@/lib/cfClient';
+import { getSessionUser } from '@/lib/auth';
 
 // GET: List all DNS records for a specific zone
 export async function GET(
@@ -7,6 +8,11 @@ export async function GET(
   { params }: { params: Promise<{ zoneId: string }> }
 ) {
   try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+    }
+
     const { zoneId } = await params;
     const client = await getActiveCloudflareClient(zoneId);
     const records = [];
@@ -42,6 +48,11 @@ export async function POST(
   { params }: { params: Promise<{ zoneId: string }> }
 ) {
   try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+    }
+
     const { zoneId } = await params;
     const body = await request.json();
     const { type, name, content, ttl, proxied } = body;
@@ -79,6 +90,11 @@ export async function PUT(
   { params }: { params: Promise<{ zoneId: string }> }
 ) {
   try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+    }
+
     const { zoneId } = await params;
     const body = await request.json();
     const { id, type, name, content, ttl, proxied } = body;
@@ -117,6 +133,11 @@ export async function DELETE(
   { params }: { params: Promise<{ zoneId: string }> }
 ) {
   try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+    }
+
     const { zoneId } = await params;
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');

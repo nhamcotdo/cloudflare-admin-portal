@@ -1,12 +1,19 @@
 import { NextResponse } from 'next/server';
 import Cloudflare from 'cloudflare';
-import { getActiveCloudflareClient } from '@/lib/cfClient';
+import { getCloudflareClient } from '@/lib/cfClient';
+import { getSessionUser } from '@/lib/auth';
 
-// GET: Verify the currently active database token
+// GET: Verify the currently active token for the logged-in user
 export async function GET() {
   try {
-    const client = await getActiveCloudflareClient();
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+    }
+
+    const { client } = await getCloudflareClient(undefined, undefined);
     const result = await client.user.tokens.verify();
+    
     return NextResponse.json({
       valid: true,
       status: result.status,
@@ -27,6 +34,11 @@ export async function GET() {
 // POST: Verify a new token before adding it to the database
 export async function POST(request: Request) {
   try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+    }
+
     const { token } = await request.json();
     
     if (!token) {

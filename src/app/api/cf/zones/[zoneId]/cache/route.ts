@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getActiveCloudflareClient } from '@/lib/cfClient';
+import { getSessionUser } from '@/lib/auth';
 
 // GET: Retrieve current cache settings (Development Mode status)
 export async function GET(
@@ -7,6 +8,11 @@ export async function GET(
   { params }: { params: Promise<{ zoneId: string }> }
 ) {
   try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+    }
+
     const { zoneId } = await params;
     const client = await getActiveCloudflareClient(zoneId);
     
@@ -33,6 +39,11 @@ export async function POST(
   { params }: { params: Promise<{ zoneId: string }> }
 ) {
   try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+    }
+
     const { zoneId } = await params;
     const body = await request.json();
     const { action } = body;

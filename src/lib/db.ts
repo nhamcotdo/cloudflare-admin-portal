@@ -24,12 +24,20 @@ export function getDb(): Promise<Database> {
 
     // Create required tables if they do not exist
     await db.exec(`
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        username TEXT UNIQUE NOT NULL,
+        password_hash TEXT NOT NULL,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
       CREATE TABLE IF NOT EXISTS tokens (
         id TEXT PRIMARY KEY,
         label TEXT NOT NULL,
         token TEXT NOT NULL,
         is_active INTEGER DEFAULT 0,
-        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        owner_user_id TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
       );
       CREATE TABLE IF NOT EXISTS settings (
         key TEXT PRIMARY KEY,
@@ -48,7 +56,24 @@ export function getDb(): Promise<Database> {
         updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (token_id) REFERENCES tokens (id) ON DELETE CASCADE
       );
+      CREATE TABLE IF NOT EXISTS shares (
+        id TEXT PRIMARY KEY,
+        from_user_id TEXT NOT NULL,
+        to_user_id TEXT NOT NULL,
+        share_type TEXT NOT NULL,
+        target_id TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (from_user_id) REFERENCES users (id) ON DELETE CASCADE,
+        FOREIGN KEY (to_user_id) REFERENCES users (id) ON DELETE CASCADE
+      );
     `);
+
+    // Perform a dynamic table migration to add owner_user_id if migrating from old db schema
+    try {
+      await db.exec('ALTER TABLE tokens ADD COLUMN owner_user_id TEXT REFERENCES users(id) ON DELETE CASCADE');
+    } catch (e) {
+      // Column already exists, safe to ignore
+    }
 
     return db;
   })();

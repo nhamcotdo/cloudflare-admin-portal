@@ -1,38 +1,64 @@
 import Cloudflare from 'cloudflare';
 import { getDb } from './db';
 import { decrypt } from './encryption';
+import { getSessionUser } from './auth';
 
 /**
  * Retrieves the Cloudflare client and its corresponding token ID from the SQLite database.
- * If tokenId is provided, fetches that specific token.
- * If zoneId is provided, looks up the token owning that zone.
- * Otherwise, falls back to the active token.
+ * If tokenId is provided, fetches that specific token after verifying user access.
+ * If zoneId is provided, looks up the token owning that zone after verifying user access.
+ * Otherwise, falls back to the logged-in user's active token.
  */
 export async function getCloudflareClient(tokenId?: string, zoneId?: string): Promise<{ client: Cloudflare; tokenId: string }> {
+  const session = await getSessionUser();
+  if (!session) {
+    throw new Error('Unauthorized: No valid login session.');
+  }
+  const currentUserId = session.userId;
+
   const db = await getDb();
   let tokenRow;
   
   if (tokenId) {
+    // Check if token is owned by user or shared with them
     tokenRow = await db.get(
-      'SELECT id, token FROM tokens WHERE id = ?',
-      [tokenId]
+      `SELECT t.id, t.token FROM tokens t
+       WHERE t.id = ? AND (
+         t.owner_user_id = ?
+         OR EXISTS (SELECT 1 FROM shares WHERE to_user_id = ? AND share_type = 'token' AND target_id = t.id)
+         OR EXISTS (SELECT 1 FROM shares WHERE to_user_id = ? AND share_type = 'all' AND from_user_id = t.owner_user_id)
+       )`,
+      [tokenId, currentUserId, currentUserId, currentUserId]
     );
   } else if (zoneId) {
+    // Check if zone is owned by user or shared with them
     tokenRow = await db.get(
-      'SELECT t.id, t.token FROM tokens t JOIN zones z ON t.id = z.token_id WHERE z.id = ?',
-      [zoneId]
+      `SELECT t.id, t.token FROM tokens t
+       JOIN zones z ON t.id = z.token_id
+       WHERE z.id = ? AND (
+         t.owner_user_id = ?
+         OR EXISTS (
+           SELECT 1 FROM shares s
+           WHERE s.to_user_id = ?
+           AND (
+             (s.share_type = 'domain' AND s.target_id = z.id)
+             OR (s.share_type = 'token' AND s.target_id = t.id)
+             OR (s.share_type = 'all' AND s.from_user_id = t.owner_user_id)
+           )
+         )
+       )`,
+      [zoneId, currentUserId, currentUserId]
+    );
+  } else {
+    // Fallback to current user's active token
+    tokenRow = await db.get(
+      'SELECT id, token FROM tokens WHERE owner_user_id = ? AND is_active = 1 LIMIT 1',
+      [currentUserId]
     );
   }
   
   if (!tokenRow) {
-    // Fallback to active token
-    tokenRow = await db.get(
-      'SELECT id, token FROM tokens WHERE is_active = 1 LIMIT 1'
-    );
-  }
-  
-  if (!tokenRow) {
-    throw new Error('No appropriate Cloudflare API token found in database.');
+    throw new Error('Access denied: You do not have permissions for this resource or token.');
   }
   
   // Decrypt the token for the API client
@@ -46,7 +72,7 @@ export async function getCloudflareClient(tokenId?: string, zoneId?: string): Pr
 }
 
 /**
- * Retrieves the currently active Cloudflare SDK client.
+ * Retrieves the currently active Cloudflare SDK client for the current user.
  * Optionally looks up the token associated with a specific zoneId.
  */
 export async function getActiveCloudflareClient(zoneId?: string): Promise<Cloudflare> {

@@ -7,6 +7,8 @@ export interface TokenInfo {
   label: string;
   is_active: boolean;
   created_at: string;
+  is_shared?: boolean;
+  owner_username?: string | null;
 }
 
 export interface VerificationInfo {

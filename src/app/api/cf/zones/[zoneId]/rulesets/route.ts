@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCloudflareClient } from '@/lib/cfClient';
+import { getSessionUser } from '@/lib/auth';
 
 // Helper to find ruleset by phase
 async function getRulesetByPhase(client: any, zoneId: string, phase: string) {
@@ -19,6 +20,11 @@ export async function GET(
   { params }: { params: Promise<{ zoneId: string }> }
 ) {
   try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+    }
+
     const { zoneId } = await params;
     const { searchParams } = new URL(request.url);
     const tokenIdParam = searchParams.get('tokenId') || undefined;
@@ -49,6 +55,11 @@ export async function POST(
   { params }: { params: Promise<{ zoneId: string }> }
 ) {
   try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+    }
+
     const { zoneId } = await params;
     const body = await request.json();
     const { phase, action, ruleId, ruleData, tokenId } = body;

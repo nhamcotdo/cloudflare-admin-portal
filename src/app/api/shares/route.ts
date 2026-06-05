@@ -1,0 +1,166 @@
+import { NextResponse } from 'next/server';
+import { getSessionUser } from '@/lib/auth';
+import { getDb } from '@/lib/db';
+import crypto from 'crypto';
+
+// GET: Retrieve list of shares (both shared by me and shared with me)
+export async function GET() {
+  try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+    }
+
+    const db = await getDb();
+
+    // 1. Shares created by me
+    const sharedByMe = await db.all(
+      `SELECT s.id, s.share_type, s.target_id, s.created_at,
+              u.username as shared_with,
+              CASE 
+                WHEN s.share_type = 'domain' THEN (SELECT name FROM zones WHERE id = s.target_id)
+                WHEN s.share_type = 'token' THEN (SELECT label FROM tokens WHERE id = s.target_id)
+                ELSE 'All Resources'
+              END as target_name
+       FROM shares s
+       JOIN users u ON s.to_user_id = u.id
+       WHERE s.from_user_id = ?
+       ORDER BY s.created_at DESC`,
+      [session.userId]
+    );
+
+    // 2. Shares received by me
+    const sharedWithMe = await db.all(
+      `SELECT s.id, s.share_type, s.target_id, s.created_at,
+              u.username as shared_by,
+              CASE 
+                WHEN s.share_type = 'domain' THEN (SELECT name FROM zones WHERE id = s.target_id)
+                WHEN s.share_type = 'token' THEN (SELECT label FROM tokens WHERE id = s.target_id)
+                ELSE 'All Resources'
+              END as target_name
+       FROM shares s
+       JOIN users u ON s.from_user_id = u.id
+       WHERE s.to_user_id = ?
+       ORDER BY s.created_at DESC`,
+      [session.userId]
+    );
+
+    return NextResponse.json({
+      sharedByMe,
+      sharedWithMe,
+    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+}
+
+// POST: Share a resource with another user
+export async function POST(request: Request) {
+  try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+    }
+
+    const { toUsername, shareType, targetId } = await request.json();
+
+    if (!toUsername || !shareType) {
+      return NextResponse.json(
+        { error: 'toUsername and shareType are required' },
+        { status: 400 }
+      );
+    }
+
+    if (shareType !== 'all' && !targetId) {
+      return NextResponse.json(
+        { error: 'targetId is required when sharing specific domains or tokens' },
+        { status: 400 }
+      );
+    }
+
+    const db = await getDb();
+
+    // 1. Look up recipient user
+    const recipient = await db.get(
+      'SELECT id FROM users WHERE username = ?',
+      [toUsername.trim()]
+    );
+    if (!recipient) {
+      return NextResponse.json(
+        { error: `User "${toUsername}" does not exist` },
+        { status: 404 }
+      );
+    }
+
+    if (recipient.id === session.userId) {
+      return NextResponse.json(
+        { error: 'You cannot share resources with yourself' },
+        { status: 400 }
+      );
+    }
+
+    // 2. Check for duplicate share
+    const existingShare = await db.get(
+      `SELECT id FROM shares 
+       WHERE from_user_id = ? AND to_user_id = ? AND share_type = ? 
+       AND (target_id = ? OR (target_id IS NULL AND ? IS NULL))`,
+      [session.userId, recipient.id, shareType, targetId, targetId]
+    );
+    if (existingShare) {
+      return NextResponse.json(
+        { error: 'This resource is already shared with this user' },
+        { status: 400 }
+      );
+    }
+
+    // 3. Insert the new share
+    const id = crypto.randomUUID();
+    await db.run(
+      `INSERT INTO shares (id, from_user_id, to_user_id, share_type, target_id)
+       VALUES (?, ?, ?, ?, ?)`,
+      [id, session.userId, recipient.id, shareType, targetId || null]
+    );
+
+    return NextResponse.json({ success: true, message: 'Resource shared successfully' });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+}
+
+// DELETE: Revoke/delete a share
+export async function DELETE(request: Request) {
+  try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+    }
+
+    const { searchParams } = new URL(request.url);
+    const id = searchParams.get('id');
+
+    if (!id) {
+      return NextResponse.json({ error: 'Share ID is required' }, { status: 400 });
+    }
+
+    const db = await getDb();
+
+    // Verify ownership of the share (only the sharer can revoke it)
+    const share = await db.get('SELECT from_user_id FROM shares WHERE id = ?', [id]);
+    if (!share) {
+      return NextResponse.json({ error: 'Share not found' }, { status: 404 });
+    }
+
+    if (share.from_user_id !== session.userId) {
+      return NextResponse.json(
+        { error: 'You are not authorized to revoke this share' },
+        { status: 403 }
+      );
+    }
+
+    await db.run('DELETE FROM shares WHERE id = ?', [id]);
+
+    return NextResponse.json({ success: true, message: 'Share revoked successfully' });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+}

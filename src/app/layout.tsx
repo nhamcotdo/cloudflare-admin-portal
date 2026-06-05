@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { AuthProvider } from "@/context/AuthContext";
 import { TokenProvider } from "@/context/TokenContext";
 import DashboardLayout from "@/components/DashboardLayout";
 
@@ -16,9 +17,11 @@ export default function RootLayout({
   return (
     <html lang="en" className="h-full antialiased dark">
       <body className="h-full bg-zinc-950 text-zinc-100">
-        <TokenProvider>
-          <DashboardLayout>{children}</DashboardLayout>
-        </TokenProvider>
+        <AuthProvider>
+          <TokenProvider>
+            <DashboardLayout>{children}</DashboardLayout>
+          </TokenProvider>
+        </AuthProvider>
       </body>
     </html>
   );
