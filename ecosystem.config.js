@@ -4,7 +4,7 @@ module.exports = {
       name: 'cloudflare-admin-portal',
       script: 'node_modules/next/dist/bin/next',
       args: 'start',
-      instances: 'max',
+      instances: '1',
       exec_mode: 'cluster',
       watch: false,
       max_memory_restart: '1G',

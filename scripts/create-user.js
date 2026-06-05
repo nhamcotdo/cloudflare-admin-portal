@@ -28,13 +28,22 @@ async function main() {
       driver: sqlite3.Database,
     });
 
-    // Ensure users table exists
+    // Ensure users and tokens tables exist
     await db.exec(`
       CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY,
         username TEXT UNIQUE NOT NULL,
         password_hash TEXT NOT NULL,
         created_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS tokens (
+        id TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        token TEXT NOT NULL,
+        is_active INTEGER DEFAULT 0,
+        owner_user_id TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
       );
     `);
 
