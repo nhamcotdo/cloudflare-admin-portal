@@ -62,10 +62,10 @@ export async function POST(
     const client = await getActiveCloudflareClient();
     
     // 1. Find the existing ruleset for this phase
-    let ruleset = await getRulesetByPhase(client, zoneId, phase);
-    let currentRules = ruleset ? ruleset.rules || [] : [];
+    const ruleset = await getRulesetByPhase(client, zoneId, phase);
+    const currentRules = ruleset ? ruleset.rules || [] : [];
 
-    let updatedRules = [...currentRules];
+    const updatedRules = [...currentRules];
 
     if (action === 'add') {
       if (!ruleData || !ruleData.expression || !ruleData.action) {

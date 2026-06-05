@@ -24,6 +24,23 @@ export function useCfToken() {
   const [isLoading, setIsLoading] = useState(true);
   const [isValidating, setIsValidating] = useState(false);
 
+  // Verify the currently active token
+  const verifyActiveToken = useCallback(async () => {
+    try {
+      setIsValidating(true);
+      const res = await fetch('/api/cf/verify');
+      const data: VerificationInfo = await res.json();
+      setVerification(data);
+    } catch (err: any) {
+      setVerification({
+        valid: false,
+        error: err.message || 'Connection failed',
+      });
+    } finally {
+      setIsValidating(false);
+    }
+  }, []);
+
   // Fetch all tokens from database
   const fetchTokens = useCallback(async () => {
     try {
@@ -48,24 +65,8 @@ export function useCfToken() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [verifyActiveToken]);
 
-  // Verify the currently active token
-  const verifyActiveToken = async () => {
-    try {
-      setIsValidating(true);
-      const res = await fetch('/api/cf/verify');
-      const data: VerificationInfo = await res.json();
-      setVerification(data);
-    } catch (err: any) {
-      setVerification({
-        valid: false,
-        error: err.message || 'Connection failed',
-      });
-    } finally {
-      setIsValidating(false);
-    }
-  };
 
   // Add a new token
   const addToken = async (label: string, token: string): Promise<{ success: boolean; error?: string }> => {
