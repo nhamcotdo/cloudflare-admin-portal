@@ -28,10 +28,12 @@ interface Zone {
   original_name_servers: string[];
   original_registrar: string;
   created_on: string;
+  tokenId?: string;
+  tokenLabel?: string;
 }
 
 export default function DashboardPage() {
-  const { activeToken, verification } = useToken();
+  const { tokens, activeToken, verification } = useToken();
   const [zones, setZones] = useState<Zone[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -40,13 +42,14 @@ export default function DashboardPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all'); // all, active, pending
 
-  const fetchZones = useCallback(async () => {
-    if (!activeToken) return;
+  const fetchZones = useCallback(async (force = false) => {
+    if (tokens.length === 0) return;
     
     setLoading(true);
     setError('');
     try {
-      const res = await fetch('/api/cf/zones');
+      const url = force ? '/api/cf/zones?refresh=true' : '/api/cf/zones';
+      const res = await fetch(url);
       const data = await res.json();
       
       if (!res.ok) {
@@ -59,15 +62,15 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [activeToken]);
+  }, [tokens.length]);
 
   useEffect(() => {
-    if (activeToken) {
-      fetchZones();
+    if (tokens.length > 0) {
+      fetchZones(false);
     } else {
       setZones([]);
     }
-  }, [activeToken, fetchZones]);
+  }, [tokens.length, fetchZones]);
 
   // Filter logic
   const filteredZones = zones.filter((zone) => {
@@ -79,17 +82,17 @@ export default function DashboardPage() {
     return matchesSearch && matchesStatus;
   });
 
-  // Render when no token is added
-  if (!activeToken) {
+  // Render when no tokens are configured at all
+  if (tokens.length === 0) {
     return (
       <div className="max-w-xl mx-auto py-16 flex flex-col items-center justify-center text-center gap-6 animate-fade-in">
         <div className="bg-orange-500/10 p-5 rounded-full border border-orange-500/20 text-orange-500">
           <Key className="w-10 h-10" />
         </div>
         <div className="flex flex-col gap-2">
-          <h2 className="text-2xl font-bold text-zinc-100 tracking-tight">No API Token Configured</h2>
+          <h2 className="text-2xl font-bold text-zinc-100 tracking-tight">No API Tokens Configured</h2>
           <p className="text-sm text-zinc-400 max-w-md leading-relaxed">
-            To view and manage your Cloudflare domains, please add an API Token. Stored tokens are fully encrypted.
+            To view and manage Cloudflare domains, please configure at least one API Token. Stored tokens are fully encrypted.
           </p>
         </div>
         <Link 
@@ -103,46 +106,22 @@ export default function DashboardPage() {
     );
   }
 
-  // Render when token is invalid/verification fails
-  if (verification && !verification.valid) {
-    return (
-      <div className="max-w-xl mx-auto py-16 flex flex-col items-center justify-center text-center gap-6 animate-fade-in">
-        <div className="bg-rose-500/10 p-5 rounded-full border border-rose-500/20 text-rose-500">
-          <ShieldAlert className="w-10 h-10" />
-        </div>
-        <div className="flex flex-col gap-2">
-          <h2 className="text-2xl font-bold text-zinc-100 tracking-tight">Token Verification Failed</h2>
-          <p className="text-sm text-zinc-400 max-w-md leading-relaxed">
-            The active Cloudflare token responded with an error. Please verify that the token is correct and has the required permissions.
-          </p>
-          {verification.error && (
-            <div className="bg-zinc-900 border border-zinc-800 text-rose-400 text-xs px-4 py-3 rounded-xl max-w-sm mx-auto font-mono mt-2 break-all text-left">
-              {verification.error}
-            </div>
-          )}
-        </div>
-        <div className="flex gap-3">
-          <button 
-            onClick={fetchZones}
-            className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 text-zinc-300 font-semibold px-5 py-2.5 rounded-xl transition-colors cursor-pointer"
-          >
-            <RefreshCw className="w-4 h-4" />
-            <span>Retry Connection</span>
-          </button>
-          <Link 
-            href="/tokens" 
-            className="flex items-center gap-2 bg-orange-500 hover:bg-orange-600 text-white font-semibold px-5 py-2.5 rounded-xl transition-colors cursor-pointer"
-          >
-            <span>Update Token</span>
-            <ArrowRight className="w-4 h-4" />
-          </Link>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="max-w-6xl mx-auto flex flex-col gap-8 animate-fade-in">
+      {/* Active Token Verification Alert */}
+      {verification && !verification.valid && (
+        <div className="flex items-start gap-3 bg-rose-500/10 border border-rose-500/20 text-rose-500 p-4 rounded-xl text-xs">
+          <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+          <div className="flex flex-col gap-0.5">
+            <span className="font-semibold">Active Token Connection Issue</span>
+            <span>
+              The token marked as active has configuration issues: {verification.error || 'Check scopes'}. 
+              Go to <Link href="/tokens" className="underline font-bold hover:text-rose-400">Token Manager</Link> to update or change active token.
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -151,11 +130,11 @@ export default function DashboardPage() {
             <span>Domains & Zones</span>
           </h2>
           <p className="text-sm text-zinc-400">
-            Select a domain to configure caching, DNS records, and security custom rules.
+            Select a domain to configure caching, DNS records, and WAF rules. Showing domains across all stored tokens.
           </p>
         </div>
         <button
-          onClick={fetchZones}
+          onClick={() => fetchZones(true)}
           disabled={loading}
           className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 text-zinc-300 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all disabled:opacity-50 cursor-pointer self-start sm:self-auto"
         >
@@ -231,7 +210,7 @@ export default function DashboardPage() {
           <div className="flex flex-col gap-1">
             <h4 className="font-semibold text-zinc-300">No domains found</h4>
             <p className="text-xs text-zinc-500 max-w-sm leading-relaxed">
-              No zones matched your current filters. Make sure the API token has Zone Read permissions.
+              No zones matched your filters. Make sure your configured API tokens have Zone Read permissions.
             </p>
           </div>
         </div>
@@ -269,6 +248,12 @@ export default function DashboardPage() {
 
                 {/* Info details */}
                 <div className="flex flex-col gap-2 text-xs text-zinc-400">
+                  <div className="flex items-center gap-2">
+                    <Key className="w-3.5 h-3.5 text-zinc-500" />
+                    <span className="truncate text-zinc-400">
+                      Token: <span className="font-semibold text-zinc-300">{zone.tokenLabel || 'Default'}</span>
+                    </span>
+                  </div>
                   <div className="flex items-center gap-2">
                     <Server className="w-3.5 h-3.5 text-zinc-500" />
                     <span className="truncate">Type: {zone.type === 'full' ? 'Full DNS Setup' : 'CNAME Setup'}</span>

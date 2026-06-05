@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getActiveCloudflareClient } from '@/lib/cfClient';
+import { getCloudflareClient } from '@/lib/cfClient';
 
 // Helper to find ruleset by phase
 async function getRulesetByPhase(client: any, zoneId: string, phase: string) {
@@ -20,7 +20,10 @@ export async function GET(
 ) {
   try {
     const { zoneId } = await params;
-    const client = await getActiveCloudflareClient();
+    const { searchParams } = new URL(request.url);
+    const tokenIdParam = searchParams.get('tokenId') || undefined;
+
+    const { client } = await getCloudflareClient(tokenIdParam, zoneId);
 
     const [cacheRuleset, securityRuleset] = await Promise.all([
       getRulesetByPhase(client, zoneId, 'http_request_cache_settings'),
@@ -48,10 +51,10 @@ export async function POST(
   try {
     const { zoneId } = await params;
     const body = await request.json();
-    const { phase, action, ruleId, ruleData } = body;
+    const { phase, action, ruleId, ruleData, tokenId } = body;
 
     // phase: 'http_request_cache_settings' | 'http_request_firewall_custom'
-    // action: 'add' | 'edit' | 'delete'
+    // action: 'add' | 'edit' | 'delete' | 'bulk_add'
     if (!phase || !action) {
       return NextResponse.json(
         { error: 'phase and action are required' },
@@ -59,7 +62,7 @@ export async function POST(
       );
     }
 
-    const client = await getActiveCloudflareClient();
+    const { client } = await getCloudflareClient(tokenId, zoneId);
     
     // 1. Find the existing ruleset for this phase
     const ruleset = await getRulesetByPhase(client, zoneId, phase);
@@ -87,6 +90,26 @@ export async function POST(
       }
 
       updatedRules.push(newRule);
+
+    } else if (action === 'bulk_add') {
+      if (!ruleData || !Array.isArray(ruleData.rules)) {
+        return NextResponse.json({ error: 'ruleData.rules array is required for bulk_add' }, { status: 400 });
+      }
+
+      for (const r of ruleData.rules) {
+        const newRule: any = {
+          expression: r.expression,
+          action: r.action,
+          enabled: r.enabled !== false,
+        };
+        if (r.description) {
+          newRule.description = r.description;
+        }
+        if (r.action_parameters) {
+          newRule.action_parameters = r.action_parameters;
+        }
+        updatedRules.push(newRule);
+      }
 
     } else if (action === 'edit') {
       if (!ruleId) {

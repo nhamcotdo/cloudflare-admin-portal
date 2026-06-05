@@ -35,6 +35,19 @@ export function getDb(): Promise<Database> {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS zones (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        status TEXT NOT NULL,
+        paused INTEGER DEFAULT 0,
+        type TEXT NOT NULL,
+        development_mode INTEGER DEFAULT 0,
+        name_servers TEXT,
+        original_name_servers TEXT,
+        token_id TEXT NOT NULL,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (token_id) REFERENCES tokens (id) ON DELETE CASCADE
+      );
     `);
 
     return db;

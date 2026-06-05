@@ -25,8 +25,10 @@ import {
   Sliders,
   Sparkles,
   Play,
-  Zap
+  Zap,
+  Copy
 } from 'lucide-react';
+import { validateRuleExpression } from '@/lib/ruleValidator';
 
 interface ZoneInfo {
   id: string;
@@ -112,11 +114,39 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
   const [ruleCacheAction, setRuleCacheAction] = useState<boolean>(true); // true = cache, false = bypass
   const [ruleActionLoading, setRuleActionLoading] = useState(false);
 
+  // Copy Rules Modal State
+  const [copyModalOpen, setCopyModalOpen] = useState(false);
+  const [tokens, setTokens] = useState<any[]>([]);
+  const [copySourceToken, setCopySourceToken] = useState('');
+  const [copySourceZones, setCopySourceZones] = useState<any[]>([]);
+  const [copySourceZoneId, setCopySourceZoneId] = useState('');
+  const [copySourceRules, setCopySourceRules] = useState<{ cache: CloudflareRule[]; security: CloudflareRule[] }>({ cache: [], security: [] });
+  const [copySourceRulesLoading, setCopySourceRulesLoading] = useState(false);
+  const [copyActionLoading, setCopyActionLoading] = useState(false);
+  const [selectedRulesToCopy, setSelectedRulesToCopy] = useState<string[]>([]);
+
+  // Rule Live Validation State
+  const [ruleValidationError, setRuleValidationError] = useState<string | null>(null);
+
   // Trigger brief success notification
   const notifySuccess = (msg: string) => {
     setSuccessMsg(msg);
     setTimeout(() => setSuccessMsg(''), 4000);
   };
+
+  // Live validation on rule expression change
+  useEffect(() => {
+    if (!ruleExpr) {
+      setRuleValidationError(null);
+      return;
+    }
+    const result = validateRuleExpression(ruleExpr);
+    if (!result.valid) {
+      setRuleValidationError(result.error || 'Invalid syntax');
+    } else {
+      setRuleValidationError(null);
+    }
+  }, [ruleExpr]);
 
   // Fetch Zone metadata
   const fetchZoneData = useCallback(async () => {
@@ -338,6 +368,13 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       return;
     }
 
+    // Client-side rule validation
+    const validationResult = validateRuleExpression(ruleExpr);
+    if (!validationResult.valid) {
+      setError(validationResult.error || 'Invalid rule expression syntax');
+      return;
+    }
+
     setRuleActionLoading(true);
     setError('');
 
@@ -429,6 +466,136 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       setRuleCacheAction(true);
     }
     setRuleModalOpen(true);
+  };
+
+  // Copying Rules helpers
+  const fetchTokensForCopy = useCallback(async () => {
+    try {
+      const res = await fetch('/api/tokens');
+      if (res.ok) {
+        const data = await res.json();
+        setTokens(data);
+        const active = data.find((t: any) => t.is_active);
+        if (active) {
+          setCopySourceToken(active.id);
+        } else if (data.length > 0) {
+          setCopySourceToken(data[0].id);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to load tokens for copy modal', err);
+    }
+  }, []);
+
+  const openCopyModal = () => {
+    setError('');
+    setSelectedRulesToCopy([]);
+    setCopySourceRules({ cache: [], security: [] });
+    setCopySourceZoneId('');
+    fetchTokensForCopy();
+    setCopyModalOpen(true);
+  };
+
+  // Fetch zones for source token
+  useEffect(() => {
+    if (!copySourceToken) {
+      setCopySourceZones([]);
+      return;
+    }
+    const fetchZonesForToken = async () => {
+      try {
+        const res = await fetch(`/api/cf/zones?tokenId=${copySourceToken}`);
+        if (res.ok) {
+          const data = await res.json();
+          // Filter out the current zone so we don't copy from ourselves
+          const filtered = data.filter((z: any) => z.id !== zoneId);
+          setCopySourceZones(filtered);
+          if (filtered.length > 0) {
+            setCopySourceZoneId(filtered[0].id);
+          } else {
+            setCopySourceZoneId('');
+          }
+        }
+      } catch (err) {
+        console.error('Failed to load zones for source token', err);
+      }
+    };
+    fetchZonesForToken();
+  }, [copySourceToken, zoneId]);
+
+  // Fetch rulesets for source zone
+  useEffect(() => {
+    if (!copySourceZoneId) {
+      setCopySourceRules({ cache: [], security: [] });
+      return;
+    }
+    const fetchRulesForZone = async () => {
+      setCopySourceRulesLoading(true);
+      try {
+        const res = await fetch(`/api/cf/zones/${copySourceZoneId}/rulesets?tokenId=${copySourceToken}`);
+        if (res.ok) {
+          const data = await res.json();
+          setCopySourceRules({
+            cache: data.cacheRuleset?.rules || [],
+            security: data.securityRuleset?.rules || [],
+          });
+        }
+      } catch (err) {
+        console.error('Failed to load rules for source zone', err);
+      } finally {
+        setCopySourceRulesLoading(false);
+      }
+    };
+    fetchRulesForZone();
+  }, [copySourceZoneId, copySourceToken]);
+
+  const handleCopyRules = async () => {
+    if (selectedRulesToCopy.length === 0) return;
+    setCopyActionLoading(true);
+    setError('');
+
+    const selectedCacheRules = copySourceRules.cache.filter((r) => selectedRulesToCopy.includes(r.id));
+    const selectedSecurityRules = copySourceRules.security.filter((r) => selectedRulesToCopy.includes(r.id));
+
+    try {
+      // 1. Copy selected Cache rules
+      if (selectedCacheRules.length > 0) {
+        const res = await fetch(`/api/cf/zones/${zoneId}/rulesets`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phase: 'http_request_cache_settings',
+            action: 'bulk_add',
+            ruleData: { rules: selectedCacheRules },
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to copy Cache Rules');
+      }
+
+      // 2. Copy selected WAF rules
+      if (selectedSecurityRules.length > 0) {
+        const res = await fetch(`/api/cf/zones/${zoneId}/rulesets`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phase: 'http_request_firewall_custom',
+            action: 'bulk_add',
+            ruleData: { rules: selectedSecurityRules },
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to copy WAF Custom Rules');
+      }
+
+      notifySuccess('Selected rules copied and deployed successfully!');
+      setCopyModalOpen(false);
+      fetchRulesets();
+    } catch (err: any) {
+      setError(err.message || 'An error occurred during rules migration.');
+    } finally {
+      setCopyActionLoading(false);
+    }
   };
 
   // Filter DNS
@@ -848,13 +1015,22 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                     </p>
                   </div>
                   
-                  <button
-                    onClick={() => openRuleModal('http_request_cache_settings')}
-                    className="flex items-center gap-1 bg-zinc-950 border border-zinc-800 hover:border-orange-500/30 text-zinc-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5 text-orange-500" />
-                    <span>Add Rule</span>
-                  </button>
+                  <div className="flex gap-2 shrink-0">
+                    <button
+                      onClick={openCopyModal}
+                      className="flex items-center gap-1.5 bg-zinc-950 border border-zinc-800 hover:border-orange-500/30 text-zinc-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5 text-orange-500" />
+                      <span>Copy Rules</span>
+                    </button>
+                    <button
+                      onClick={() => openRuleModal('http_request_cache_settings')}
+                      className="flex items-center gap-1 bg-zinc-950 border border-zinc-800 hover:border-orange-500/30 text-zinc-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-orange-500" />
+                      <span>Add Rule</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Rules List */}
@@ -918,7 +1094,7 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
               {/* Custom Security Rules Panel (WAF) */}
               <div className="bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-5">
                 <div className="flex justify-between items-start gap-4">
-                  <div>
+                  <div className="min-w-0">
                     <h3 className="text-base font-bold text-zinc-200 flex items-center gap-2">
                       <Shield className="w-4 h-4 text-orange-500" />
                       <span>Security WAF Rules</span>
@@ -928,13 +1104,22 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                     </p>
                   </div>
                   
-                  <button
-                    onClick={() => openRuleModal('http_request_firewall_custom')}
-                    className="flex items-center gap-1 bg-zinc-950 border border-zinc-800 hover:border-orange-500/30 text-zinc-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5 text-orange-500" />
-                    <span>Add Rule</span>
-                  </button>
+                  <div className="flex gap-2 shrink-0">
+                    <button
+                      onClick={openCopyModal}
+                      className="flex items-center gap-1.5 bg-zinc-950 border border-zinc-800 hover:border-orange-500/30 text-zinc-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5 text-orange-500" />
+                      <span>Copy Rules</span>
+                    </button>
+                    <button
+                      onClick={() => openRuleModal('http_request_firewall_custom')}
+                      className="flex items-center gap-1 bg-zinc-950 border border-zinc-800 hover:border-orange-500/30 text-zinc-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-orange-500" />
+                      <span>Add Rule</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Rules List */}
@@ -1151,8 +1336,18 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                   placeholder="(http.request.uri.path.extension in {&quot;css&quot; &quot;js&quot;})"
                   value={ruleExpr}
                   onChange={(e) => setRuleExpr(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-800 p-3 rounded-xl text-xs font-mono focus:outline-none focus:border-orange-500 transition-colors"
+                  className={`w-full bg-zinc-950 border p-3 rounded-xl text-xs font-mono focus:outline-none transition-colors ${
+                    ruleValidationError 
+                      ? 'border-rose-500 focus:border-rose-500 text-rose-300' 
+                      : 'border-zinc-800 focus:border-orange-500 text-zinc-200'
+                  }`}
                 />
+                {ruleValidationError && (
+                  <span className="text-[10px] text-rose-450 flex items-center gap-1 mt-1 font-semibold animate-pulse">
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    <span>{ruleValidationError}</span>
+                  </span>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-4">
@@ -1232,6 +1427,175 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* COPY RULES MODAL */}
+      {copyModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-2xl p-6 relative shadow-2xl animate-fade-in flex flex-col gap-5 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-zinc-200 flex items-center gap-2">
+                <Copy className="w-4 h-4 text-orange-500" />
+                <span>Copy Rules From Another Domain</span>
+              </h3>
+              <button onClick={() => setCopyModalOpen(false)} className="text-zinc-500 hover:text-zinc-300">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {/* Select Source Token */}
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-zinc-400">Source API Token</label>
+                <select
+                  value={copySourceToken}
+                  onChange={(e) => setCopySourceToken(e.target.value)}
+                  className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-3 py-2.5 text-xs text-zinc-200 focus:outline-none"
+                >
+                  {tokens.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label} {t.is_active ? '(Active)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Select Source Domain */}
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-zinc-400">Source Domain</label>
+                <select
+                  value={copySourceZoneId}
+                  onChange={(e) => setCopySourceZoneId(e.target.value)}
+                  disabled={copySourceZones.length === 0}
+                  className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-3 py-2.5 text-xs text-zinc-200 focus:outline-none disabled:opacity-50"
+                >
+                  {copySourceZones.length === 0 ? (
+                    <option value="">No other domains found</option>
+                  ) : (
+                    copySourceZones.map((z) => (
+                      <option key={z.id} value={z.id}>{z.name}</option>
+                    ))
+                  )}
+                </select>
+              </div>
+            </div>
+
+            {/* Rules Listing with Checkboxes */}
+            <div className="flex flex-col gap-3 min-h-[200px] border border-zinc-850 rounded-xl p-4 bg-zinc-950/40">
+              <span className="text-xs font-bold text-zinc-350">Available Rules to Copy</span>
+              
+              {copySourceRulesLoading ? (
+                <div className="flex-1 flex flex-col items-center justify-center gap-2 py-12 text-zinc-500">
+                  <Loader2 className="w-6 h-6 animate-spin text-orange-500" />
+                  <span className="text-xs">Fetching source rules...</span>
+                </div>
+              ) : !copySourceZoneId ? (
+                <div className="flex-1 flex items-center justify-center py-12 text-xs text-zinc-650">
+                  Select a source domain above.
+                </div>
+              ) : copySourceRules.cache.length === 0 && copySourceRules.security.length === 0 ? (
+                <div className="flex-1 flex items-center justify-center py-12 text-xs text-zinc-650">
+                  No rules found on the selected domain.
+                </div>
+              ) : (
+                <div className="flex flex-col gap-4 max-h-[350px] overflow-y-auto pr-1">
+                  {/* Cache Rules section */}
+                  {copySourceRules.cache.length > 0 && (
+                    <div className="flex flex-col gap-2">
+                      <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Cache Rules ({copySourceRules.cache.length})</span>
+                      <div className="flex flex-col gap-2">
+                        {copySourceRules.cache.map((rule) => {
+                          const isChecked = selectedRulesToCopy.includes(rule.id);
+                          return (
+                            <label 
+                              key={rule.id} 
+                              className={`flex items-start gap-3 p-3 rounded-xl border border-zinc-850/80 cursor-pointer transition-colors hover:bg-zinc-800/10 ${
+                                isChecked ? 'bg-orange-500/5 border-orange-500/20' : 'bg-zinc-900/20'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => {
+                                  setSelectedRulesToCopy((prev) => 
+                                    isChecked ? prev.filter((id) => id !== rule.id) : [...prev, rule.id]
+                                  );
+                                }}
+                                className="mt-1 accent-orange-500 cursor-pointer"
+                              />
+                              <div className="flex-1 min-w-0 text-xs">
+                                <span className="font-bold text-zinc-300 block truncate">{rule.description || 'Unnamed Cache Rule'}</span>
+                                <code className="text-[10px] text-zinc-500 block break-all font-mono mt-1 bg-zinc-950 px-2 py-0.5 rounded border border-zinc-900">
+                                  {rule.expression}
+                                </code>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Security Rules section */}
+                  {copySourceRules.security.length > 0 && (
+                    <div className="flex flex-col gap-2">
+                      <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Security Rules ({copySourceRules.security.length})</span>
+                      <div className="flex flex-col gap-2">
+                        {copySourceRules.security.map((rule) => {
+                          const isChecked = selectedRulesToCopy.includes(rule.id);
+                          return (
+                            <label 
+                              key={rule.id} 
+                              className={`flex items-start gap-3 p-3 rounded-xl border border-zinc-850/80 cursor-pointer transition-colors hover:bg-zinc-800/10 ${
+                                isChecked ? 'bg-orange-500/5 border-orange-500/20' : 'bg-zinc-900/20'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => {
+                                  setSelectedRulesToCopy((prev) => 
+                                    isChecked ? prev.filter((id) => id !== rule.id) : [...prev, rule.id]
+                                  );
+                                }}
+                                className="mt-1 accent-orange-500 cursor-pointer"
+                              />
+                              <div className="flex-1 min-w-0 text-xs">
+                                <span className="font-bold text-zinc-300 block truncate">{rule.description || 'Unnamed WAF Rule'}</span>
+                                <code className="text-[10px] text-zinc-500 block break-all font-mono mt-1 bg-zinc-950 px-2 py-0.5 rounded border border-zinc-900">
+                                  {rule.expression}
+                                </code>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-3 border-t border-zinc-800 pt-4">
+              <button
+                type="button"
+                onClick={() => setCopyModalOpen(false)}
+                className="px-4 py-2 border border-zinc-800 hover:bg-zinc-800 text-zinc-300 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyRules}
+                disabled={copyActionLoading || selectedRulesToCopy.length === 0}
+                className="flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white px-5 py-2 text-xs font-semibold rounded-xl disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                {copyActionLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Import Selected ({selectedRulesToCopy.length})</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

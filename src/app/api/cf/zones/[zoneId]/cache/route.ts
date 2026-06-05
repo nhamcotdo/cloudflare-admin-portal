@@ -8,7 +8,7 @@ export async function GET(
 ) {
   try {
     const { zoneId } = await params;
-    const client = await getActiveCloudflareClient();
+    const client = await getActiveCloudflareClient(zoneId);
     
     // Get development mode status
     const devModeResult = await client.zones.settings.get('development_mode', {
@@ -41,7 +41,7 @@ export async function POST(
       return NextResponse.json({ error: 'action is required' }, { status: 400 });
     }
     
-    const client = await getActiveCloudflareClient();
+    const client = await getActiveCloudflareClient(zoneId);
     
     if (action === 'purge') {
       const { purge_everything, files } = body;
