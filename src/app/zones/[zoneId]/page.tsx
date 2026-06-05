@@ -509,53 +509,61 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       if (res.ok) {
         const data = await res.json();
         setTokens(data);
-        const active = data.find((t: any) => t.is_active);
-        if (active) {
-          setCopySourceToken(active.id);
-        } else if (data.length > 0) {
-          setCopySourceToken(data[0].id);
-        }
       }
     } catch (err) {
       console.error('Failed to load tokens for copy modal', err);
     }
   }, []);
 
+  const fetchZonesForCopy = useCallback(async () => {
+    try {
+      const res = await fetch('/api/cf/zones');
+      if (res.ok) {
+        const data = await res.json();
+        // Filter out the current zone so we don't copy from ourselves
+        const filtered = data.filter((z: any) => z.id !== zoneId);
+        setCopySourceZones(filtered);
+        if (filtered.length > 0) {
+          setCopySourceZoneId(filtered[0].id);
+          setCopySourceToken(filtered[0].tokenId);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to load all zones for copy modal', err);
+    }
+  }, [zoneId]);
+
   const openCopyModal = () => {
     setError('');
     setSelectedRulesToCopy([]);
     setCopySourceRules({ cache: [], security: [] });
     setCopySourceZoneId('');
+    setCopySourceToken('all');
     fetchTokensForCopy();
+    fetchZonesForCopy();
     setCopyModalOpen(true);
   };
 
-  // Fetch zones for source token
-  useEffect(() => {
-    if (!copySourceToken) {
-      setCopySourceZones([]);
-      return;
+  const handleTokenChangeForCopy = (tokenId: string) => {
+    setCopySourceToken(tokenId);
+    const zones = tokenId === 'all'
+      ? copySourceZones
+      : copySourceZones.filter((z: any) => z.tokenId === tokenId);
+    
+    if (zones.length > 0) {
+      setCopySourceZoneId(zones[0].id);
+    } else {
+      setCopySourceZoneId('');
     }
-    const fetchZonesForToken = async () => {
-      try {
-        const res = await fetch(`/api/cf/zones?tokenId=${copySourceToken}`);
-        if (res.ok) {
-          const data = await res.json();
-          // Filter out the current zone so we don't copy from ourselves
-          const filtered = data.filter((z: any) => z.id !== zoneId);
-          setCopySourceZones(filtered);
-          if (filtered.length > 0) {
-            setCopySourceZoneId(filtered[0].id);
-          } else {
-            setCopySourceZoneId('');
-          }
-        }
-      } catch (err) {
-        console.error('Failed to load zones for source token', err);
-      }
-    };
-    fetchZonesForToken();
-  }, [copySourceToken, zoneId]);
+  };
+
+  const handleDomainChangeForCopy = (zoneId: string) => {
+    setCopySourceZoneId(zoneId);
+    const selectedZone = copySourceZones.find((z: any) => z.id === zoneId);
+    if (selectedZone) {
+      setCopySourceToken(selectedZone.tokenId);
+    }
+  };
 
   // Fetch rulesets for source zone
   useEffect(() => {
@@ -566,7 +574,14 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
     const fetchRulesForZone = async () => {
       setCopySourceRulesLoading(true);
       try {
-        const res = await fetch(`/api/cf/zones/${copySourceZoneId}/rulesets?tokenId=${copySourceToken}`);
+        const selectedZone = copySourceZones.find((z) => z.id === copySourceZoneId);
+        const tokenIdToUse = selectedZone ? selectedZone.tokenId : copySourceToken;
+        if (!tokenIdToUse || tokenIdToUse === 'all') {
+          setCopySourceRulesLoading(false);
+          return;
+        }
+
+        const res = await fetch(`/api/cf/zones/${copySourceZoneId}/rulesets?tokenId=${tokenIdToUse}`);
         if (res.ok) {
           const data = await res.json();
           setCopySourceRules({
@@ -581,7 +596,7 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       }
     };
     fetchRulesForZone();
-  }, [copySourceZoneId, copySourceToken]);
+  }, [copySourceZoneId, copySourceToken, copySourceZones]);
 
   const handleCopyRules = async () => {
     if (selectedRulesToCopy.length === 0) return;
@@ -1573,9 +1588,10 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                 <label className="text-xs font-semibold text-zinc-400">Source API Token</label>
                 <select
                   value={copySourceToken}
-                  onChange={(e) => setCopySourceToken(e.target.value)}
+                  onChange={(e) => handleTokenChangeForCopy(e.target.value)}
                   className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-3 py-2.5 text-xs text-zinc-200 focus:outline-none"
                 >
+                  <option value="all">All Tokens</option>
                   {tokens.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.label} {t.is_active ? '(Active)' : ''}
@@ -1589,17 +1605,24 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                 <label className="text-xs font-semibold text-zinc-400">Source Domain</label>
                 <select
                   value={copySourceZoneId}
-                  onChange={(e) => setCopySourceZoneId(e.target.value)}
+                  onChange={(e) => handleDomainChangeForCopy(e.target.value)}
                   disabled={copySourceZones.length === 0}
                   className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-3 py-2.5 text-xs text-zinc-200 focus:outline-none disabled:opacity-50"
                 >
-                  {copySourceZones.length === 0 ? (
-                    <option value="">No other domains found</option>
-                  ) : (
-                    copySourceZones.map((z) => (
-                      <option key={z.id} value={z.id}>{z.name}</option>
-                    ))
-                  )}
+                  {(() => {
+                    const filtered = copySourceToken === 'all'
+                      ? copySourceZones
+                      : copySourceZones.filter((z: any) => z.tokenId === copySourceToken);
+                    
+                    if (filtered.length === 0) {
+                      return <option value="">No other domains found</option>;
+                    }
+                    return filtered.map((z: any) => (
+                      <option key={z.id} value={z.id}>
+                        {z.name} ({z.tokenLabel})
+                      </option>
+                    ));
+                  })()}
                 </select>
               </div>
             </div>
