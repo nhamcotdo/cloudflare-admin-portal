@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { getDb } from '@/lib/db';
+import { logAuditEvent } from '@/lib/audit';
 import crypto from 'crypto';
 
 // GET: Retrieve list of shares (both shared by me and shared with me)
@@ -127,6 +128,15 @@ export async function POST(request: Request) {
          VALUES (?, ?, ?, ?, NULL)`,
         [id, session.userId, recipient.id, 'all']
       );
+
+      // Audit Log
+      await logAuditEvent(
+        session.userId,
+        session.username,
+        'SHARE_CREATE',
+        `Shared all resources with user ${toUsername.trim()}.`,
+        request
+      );
     } else {
       const validTargets = targets.filter(t => typeof t === 'string' && t.trim() !== '');
       if (validTargets.length === 0) {
@@ -167,6 +177,15 @@ export async function POST(request: Request) {
           { status: 400 }
         );
       }
+
+      // Audit Log
+      await logAuditEvent(
+        session.userId,
+        session.username,
+        'SHARE_CREATE',
+        `Shared ${newlySharedCount} ${shareType === 'domain' ? 'domain(s)' : 'token(s)'} with user ${toUsername.trim()} (targets: ${validTargets.join(', ')}).`,
+        request
+      );
     }
 
     return NextResponse.json({ success: true, message: 'Resource shared successfully' });
@@ -193,7 +212,14 @@ export async function DELETE(request: Request) {
     const db = await getDb();
 
     // Verify ownership of the share (only the sharer can revoke it)
-    const share = await db.get('SELECT from_user_id FROM shares WHERE id = ?', [id]);
+    const share = await db.get(
+      `SELECT s.from_user_id, s.share_type, s.target_id, u.username as shared_with_username 
+       FROM shares s
+       JOIN users u ON s.to_user_id = u.id
+       WHERE s.id = ?`,
+      [id]
+    );
+
     if (!share) {
       return NextResponse.json({ error: 'Share not found' }, { status: 404 });
     }
@@ -206,6 +232,15 @@ export async function DELETE(request: Request) {
     }
 
     await db.run('DELETE FROM shares WHERE id = ?', [id]);
+
+    // Audit Log
+    await logAuditEvent(
+      session.userId,
+      session.username,
+      'SHARE_REVOKE',
+      `Revoked ${share.share_type} access shared with user ${share.shared_with_username} (target: ${share.target_id || 'all'}).`,
+      request
+    );
 
     return NextResponse.json({ success: true, message: 'Share revoked successfully' });
   } catch (error: any) {

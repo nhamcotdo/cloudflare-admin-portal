@@ -66,6 +66,16 @@ export function getDb(): Promise<Database> {
         FOREIGN KEY (from_user_id) REFERENCES users (id) ON DELETE CASCADE,
         FOREIGN KEY (to_user_id) REFERENCES users (id) ON DELETE CASCADE
       );
+      CREATE TABLE IF NOT EXISTS audit_logs (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        username TEXT NOT NULL,
+        action TEXT NOT NULL,
+        details TEXT,
+        ip_address TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+      );
     `);
 
     // Perform a dynamic table migration to add owner_user_id if migrating from old db schema

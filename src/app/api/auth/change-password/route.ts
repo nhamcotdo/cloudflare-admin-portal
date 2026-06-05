@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser, hashPassword, verifyPassword } from '@/lib/auth';
 import { getDb } from '@/lib/db';
+import { logAuditEvent } from '@/lib/audit';
 
 export async function POST(request: Request) {
   try {
@@ -34,6 +35,15 @@ export async function POST(request: Request) {
     await db.run(
       'UPDATE users SET password_hash = ? WHERE id = ?',
       [newHash, user.userId]
+    );
+
+    // Log the successful password change event
+    await logAuditEvent(
+      user.userId,
+      user.username,
+      'PASSWORD_CHANGE',
+      `User ${user.username} successfully updated their account password.`,
+      request
     );
 
     return NextResponse.json({ success: true, message: 'Password updated successfully' });
