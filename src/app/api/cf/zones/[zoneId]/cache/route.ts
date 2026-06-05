@@ -4,16 +4,15 @@ import { getActiveCloudflareClient } from '@/lib/cfClient';
 // GET: Retrieve current cache settings (Development Mode status)
 export async function GET(
   request: Request,
-  { params }: { params: { zoneId: string } }
+  { params }: { params: Promise<{ zoneId: string }> }
 ) {
   try {
-    const { zoneId } = params;
+    const { zoneId } = await params;
     const client = await getActiveCloudflareClient();
     
     // Get development mode status
-    const devModeResult = await client.zones.settings.get({
+    const devModeResult = await client.zones.settings.get('development_mode', {
       zone_id: zoneId,
-      setting_id: 'development_mode',
     });
     
     return NextResponse.json({
@@ -31,10 +30,10 @@ export async function GET(
 // POST: Perform cache actions (Purge Cache or Toggle Development Mode)
 export async function POST(
   request: Request,
-  { params }: { params: { zoneId: string } }
+  { params }: { params: Promise<{ zoneId: string }> }
 ) {
   try {
-    const { zoneId } = params;
+    const { zoneId } = await params;
     const body = await request.json();
     const { action } = body;
     
@@ -59,7 +58,7 @@ export async function POST(
         );
       }
       
-      const result = await client.zones.purgeCache({
+      const result = await client.cache.purge({
         zone_id: zoneId,
         ...purgeParams,
       });
@@ -75,9 +74,8 @@ export async function POST(
         );
       }
       
-      const result = await client.zones.settings.edit({
+      const result = await client.zones.settings.edit('development_mode', {
         zone_id: zoneId,
-        setting_id: 'development_mode',
         value: value,
       });
       

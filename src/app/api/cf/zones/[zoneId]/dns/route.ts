@@ -4,10 +4,10 @@ import { getActiveCloudflareClient } from '@/lib/cfClient';
 // GET: List all DNS records for a specific zone
 export async function GET(
   request: Request,
-  { params }: { params: { zoneId: string } }
+  { params }: { params: Promise<{ zoneId: string }> }
 ) {
   try {
-    const { zoneId } = params;
+    const { zoneId } = await params;
     const client = await getActiveCloudflareClient();
     const records = [];
     
@@ -39,10 +39,10 @@ export async function GET(
 // POST: Create a new DNS record in the zone
 export async function POST(
   request: Request,
-  { params }: { params: { zoneId: string } }
+  { params }: { params: Promise<{ zoneId: string }> }
 ) {
   try {
-    const { zoneId } = params;
+    const { zoneId } = await params;
     const body = await request.json();
     const { type, name, content, ttl, proxied } = body;
     
@@ -76,10 +76,10 @@ export async function POST(
 // PUT: Edit (patch) an existing DNS record
 export async function PUT(
   request: Request,
-  { params }: { params: { zoneId: string } }
+  { params }: { params: Promise<{ zoneId: string }> }
 ) {
   try {
-    const { zoneId } = params;
+    const { zoneId } = await params;
     const body = await request.json();
     const { id, type, name, content, ttl, proxied } = body;
     
@@ -114,10 +114,10 @@ export async function PUT(
 // DELETE: Delete a DNS record from the zone
 export async function DELETE(
   request: Request,
-  { params }: { params: { zoneId: string } }
+  { params }: { params: Promise<{ zoneId: string }> }
 ) {
   try {
-    const { zoneId } = params;
+    const { zoneId } = await params;
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     

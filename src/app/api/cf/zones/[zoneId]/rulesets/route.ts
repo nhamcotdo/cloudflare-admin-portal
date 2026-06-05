@@ -16,10 +16,10 @@ async function getRulesetByPhase(client: any, zoneId: string, phase: string) {
 // GET: Fetch rulesets for Cache Rules and Security Custom Rules
 export async function GET(
   request: Request,
-  { params }: { params: { zoneId: string } }
+  { params }: { params: Promise<{ zoneId: string }> }
 ) {
   try {
-    const { zoneId } = params;
+    const { zoneId } = await params;
     const client = await getActiveCloudflareClient();
 
     const [cacheRuleset, securityRuleset] = await Promise.all([
@@ -43,10 +43,10 @@ export async function GET(
 // POST: Add, Edit, or Delete rules within a phase ruleset
 export async function POST(
   request: Request,
-  { params }: { params: { zoneId: string } }
+  { params }: { params: Promise<{ zoneId: string }> }
 ) {
   try {
-    const { zoneId } = params;
+    const { zoneId } = await params;
     const body = await request.json();
     const { phase, action, ruleId, ruleData } = body;
 
