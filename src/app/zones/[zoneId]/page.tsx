@@ -26,7 +26,8 @@ import {
   Sparkles,
   Play,
   Zap,
-  Copy
+  Copy,
+  Code
 } from 'lucide-react';
 import { validateRuleExpression } from '@/lib/ruleValidator';
 
@@ -128,6 +129,10 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
   const [ruleEnabled, setRuleEnabled] = useState(true);
   const [ruleCacheAction, setRuleCacheAction] = useState<boolean>(true); // true = cache, false = bypass
   const [ruleActionLoading, setRuleActionLoading] = useState(false);
+  const [ruleTtlMode, setRuleTtlMode] = useState<'respect_origin' | 'override_origin'>('respect_origin');
+  const [ruleTtl, setRuleTtl] = useState<number>(14400);
+  const [ruleBrowserTtlMode, setRuleBrowserTtlMode] = useState<'respect_origin' | 'override_origin'>('respect_origin');
+  const [ruleBrowserTtl, setRuleBrowserTtl] = useState<number>(14400);
 
   // Copy Rules Modal State
   const [copyModalOpen, setCopyModalOpen] = useState(false);
@@ -154,9 +159,14 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
   const [hstsPreload, setHstsPreload] = useState<boolean>(false);
   const [hstsNoSniff, setHstsNoSniff] = useState<boolean>(false);
   const [sslSettingsLoading, setSslSettingsLoading] = useState(false);
+  const [sslSettingsError, setSslSettingsError] = useState('');
   const [browserCacheTtl, setBrowserCacheTtl] = useState<number>(14400);
   const [browserCacheTtlLoading, setBrowserCacheTtlLoading] = useState(false);
   const [isCustomTtl, setIsCustomTtl] = useState<boolean>(false);
+  const [ruleStatusCodeTtls, setRuleStatusCodeTtls] = useState<{ from: number; to?: number; value: number }[]>([]);
+  const [newStatusRange, setNewStatusRange] = useState('');
+  const [newStatusTtl, setNewStatusTtl] = useState('');
+  const [rawRulesetsData, setRawRulesetsData] = useState<any>(null);
 
   // Redirect Rules State
   const [redirectRules, setRedirectRules] = useState<CloudflareRule[]>([]);
@@ -259,6 +269,7 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       if (!res.ok) throw new Error('Failed to fetch rulesets');
       const data = await res.json();
       
+      setRawRulesetsData(data);
       setCacheRules(data.cacheRuleset?.rules || []);
       setSecurityRules(data.securityRuleset?.rules || []);
       setSelectedCacheRuleIds([]);
@@ -334,6 +345,7 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
   // Fetch SSL/TLS & Speed Settings
   const fetchSettings = useCallback(async () => {
     setSslSettingsLoading(true);
+    setSslSettingsError('');
     try {
       const res = await fetch(`/api/cf/zones/${zoneId}/settings`);
       const data = await res.json();
@@ -355,9 +367,12 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
         setHstsSubdomains(sts.include_subdomains);
         setHstsPreload(sts.preload);
         setHstsNoSniff(sts.nosniff);
+      } else {
+        setHstsEnabled(false);
       }
     } catch (err: any) {
       console.error('Failed to load settings:', err);
+      setSslSettingsError(err.message || 'Failed to fetch settings');
     } finally {
       setSslSettingsLoading(false);
     }
@@ -860,6 +875,38 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       ruleData.action_parameters = {
         cache: ruleCacheAction,
       };
+      if (ruleCacheAction) {
+        const edgeTtlObj: any = {
+          mode: ruleTtlMode,
+        };
+        if (ruleTtlMode === 'override_origin') {
+          edgeTtlObj.default = Number(ruleTtl);
+        }
+        if (ruleStatusCodeTtls.length > 0) {
+          edgeTtlObj.status_code_ttl = ruleStatusCodeTtls.map((item) => {
+            const range: any = { from: Number(item.from) };
+            if (item.to !== undefined && item.to !== null) {
+              range.to = Number(item.to);
+            }
+            return {
+              status_code_range: range,
+              value: Number(item.value),
+            };
+          });
+        }
+        ruleData.action_parameters.edge_ttl = edgeTtlObj;
+
+        if (ruleBrowserTtlMode === 'override_origin') {
+          ruleData.action_parameters.browser_ttl = {
+            mode: 'override_origin',
+            default: Number(ruleBrowserTtl),
+          };
+        } else {
+          ruleData.action_parameters.browser_ttl = {
+            mode: 'respect_origin',
+          };
+        }
+      }
     }
 
     try {
@@ -962,6 +1009,35 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       setRuleAction(rule.action);
       setRuleEnabled(rule.enabled);
       setRuleCacheAction(rule.action_parameters?.cache !== false);
+      const edgeTtl = rule.action_parameters?.edge_ttl;
+      if (edgeTtl) {
+        setRuleTtlMode(edgeTtl.mode || 'respect_origin');
+        setRuleTtl(edgeTtl.default || 14400);
+        const list = edgeTtl.status_code_ttl || [];
+        setRuleStatusCodeTtls(list.map((item: any) => {
+          const fromVal = item.status_code_range?.from || item.status_code || 200;
+          const toVal = item.status_code_range
+            ? item.status_code_range.to
+            : (item.status_code || undefined);
+          return {
+            from: fromVal,
+            to: toVal,
+            value: item.value !== undefined ? item.value : 300
+          };
+        }));
+      } else {
+        setRuleTtlMode('respect_origin');
+        setRuleTtl(14400);
+        setRuleStatusCodeTtls([]);
+      }
+      const browserTtl = rule.action_parameters?.browser_ttl;
+      if (browserTtl) {
+        setRuleBrowserTtlMode(browserTtl.mode || 'respect_origin');
+        setRuleBrowserTtl(browserTtl.default || 14400);
+      } else {
+        setRuleBrowserTtlMode('respect_origin');
+        setRuleBrowserTtl(14400);
+      }
     } else {
       setEditingRule(null);
       setRuleExpr('');
@@ -969,7 +1045,14 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       setRuleAction(phase === 'http_request_cache_settings' ? 'set_cache_settings' : 'block');
       setRuleEnabled(true);
       setRuleCacheAction(true);
+      setRuleTtlMode('respect_origin');
+      setRuleTtl(14400);
+      setRuleBrowserTtlMode('respect_origin');
+      setRuleBrowserTtl(14400);
+      setRuleStatusCodeTtls([]);
     }
+    setNewStatusRange('');
+    setNewStatusTtl('');
     setRuleModalOpen(true);
   };
 
@@ -1541,8 +1624,19 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                     </p>
                   </div>
 
-                  <div className="flex flex-col gap-4 bg-zinc-950/50 p-5 rounded-2xl border border-zinc-850">
-                    <div className="flex flex-col gap-1.5">
+                  {sslSettingsError ? (
+                    <div className="p-5 bg-amber-500/10 border border-amber-500/20 text-amber-500 rounded-2xl flex items-start gap-3 animate-fade-in text-xs">
+                      <Sliders className="w-4.5 h-4.5 mt-0.5 shrink-0" />
+                      <div className="flex flex-col gap-0.5">
+                        <span className="font-bold text-sm">API Scope Required</span>
+                        <span className="text-xs text-amber-400 leading-normal">
+                          Your Cloudflare API token needs the <b>Zone:Zone Settings:Edit</b> permission to manage Browser Cache TTL.
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-4 bg-zinc-950/50 p-5 rounded-2xl border border-zinc-850">
+                      <div className="flex flex-col gap-1.5">
                       <label className="text-xs font-semibold text-zinc-400">Cache Expiration Time</label>
                       <select
                         value={isCustomTtl ? 'custom' : browserCacheTtl}
@@ -1621,6 +1715,7 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                       </div>
                     )}
                   </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -1750,6 +1845,43 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                               <span className="flex items-center gap-1 font-semibold text-orange-500">
                                 <Sliders className="w-3 h-3" />
                                 <span>Action: {rule.action_parameters?.cache ? 'Cache Eligible' : 'Bypass Cache'}</span>
+                                {rule.action_parameters?.cache && (
+                                  <span className="text-[10px] text-zinc-500 ml-2 font-normal flex flex-wrap gap-1.5 items-center">
+                                    {rule.action_parameters.edge_ttl && (
+                                      <span>
+                                        Edge TTL: {
+                                          rule.action_parameters.edge_ttl.mode === 'override_origin'
+                                            ? `${rule.action_parameters.edge_ttl.default}s`
+                                            : 'Respect Origin'
+                                        }
+                                        {rule.action_parameters.edge_ttl.status_code_ttl && rule.action_parameters.edge_ttl.status_code_ttl.length > 0 && (
+                                          <span className="text-zinc-650 font-bold ml-1 text-[9px] bg-zinc-950 px-1.5 py-0.5 rounded border border-zinc-900">
+                                            (Overrides: {rule.action_parameters.edge_ttl.status_code_ttl.map((item: any) => {
+                                              const range = item.status_code_range 
+                                                ? (item.status_code_range.to !== undefined && item.status_code_range.to !== null
+                                                    ? (item.status_code_range.from === item.status_code_range.to ? item.status_code_range.from : `${item.status_code_range.from}-${item.status_code_range.to}`)
+                                                    : `>=${item.status_code_range.from}`)
+                                                : (item.status_code || '');
+                                              return `${range}=>${item.value}s`;
+                                            }).join(', ')})
+                                          </span>
+                                        )}
+                                      </span>
+                                    )}
+                                    {rule.action_parameters.browser_ttl && (
+                                      <>
+                                        <span className="text-zinc-750 font-bold">•</span>
+                                        <span>
+                                          Browser TTL: {
+                                            rule.action_parameters.browser_ttl.mode === 'override_origin'
+                                              ? `${rule.action_parameters.browser_ttl.default}s`
+                                              : 'Respect Origin'
+                                          }
+                                        </span>
+                                      </>
+                                    )}
+                                  </span>
+                                )}
                               </span>
                               
                               <span>{rule.enabled ? 'Active' : 'Disabled'}</span>
@@ -2152,12 +2284,41 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                   </div>
                 )}
               </div>
+
+              {/* RAW API JSON DEBUG SECTION */}
+              <div className="lg:col-span-2 bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-4">
+                <div>
+                  <h4 className="font-bold text-sm text-zinc-350 flex items-center gap-2">
+                    <Code className="w-4 h-4 text-orange-500" />
+                    <span>Cloudflare Rulesets API Debugger</span>
+                  </h4>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Raw JSON responses returned from Cloudflare rulesets API endpoints.
+                  </p>
+                </div>
+
+                <div className="bg-zinc-950 p-4 rounded-xl border border-zinc-850 font-mono text-[11px] overflow-x-auto text-zinc-350 max-h-[350px] overflow-y-auto leading-relaxed">
+                  <pre>{rawRulesetsData ? JSON.stringify(rawRulesetsData, null, 2) : '// No API data loaded yet. Please wait or refresh.'}</pre>
+                </div>
+              </div>
             </div>
           )}
 
           {/* TAB: SSL/TLS */}
           {activeTab === 'ssl' && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 animate-fade-in">
+              {sslSettingsError ? (
+                <div className="lg:col-span-3 p-5 bg-amber-500/10 border border-amber-500/20 text-amber-500 rounded-xl flex items-start gap-3 animate-fade-in">
+                  <Lock className="w-5 h-5 mt-0.5 shrink-0" />
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-bold text-sm">Authentication / API Scope Required</span>
+                    <span className="text-xs text-amber-400 leading-normal">
+                      To view and manage SSL/TLS, Always Use HTTPS, and HSTS configurations, your Cloudflare API token needs the <b>Zone:Zone Settings:Edit</b> permission.
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <>
               {/* SSL Encryption Mode selector */}
               <div className="lg:col-span-2 bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-6">
                 <div>
@@ -2348,6 +2509,8 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                   </div>
                 </div>
               </div>
+            </>
+          )}
             </div>
           )}
 
@@ -3059,6 +3222,206 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                   </div>
                 </div>
               </div>
+
+              {rulePhase === 'http_request_cache_settings' && ruleCacheAction && (
+                <div className="flex flex-col gap-4 p-4 bg-zinc-950/40 border border-zinc-850 rounded-xl animate-fade-in text-xs mt-2">
+                  {/* Edge Cache TTL block */}
+                  <div className="flex flex-col gap-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-zinc-300">Edge Cache TTL</span>
+                      <select
+                        value={ruleTtlMode}
+                        onChange={(e) => setRuleTtlMode(e.target.value as 'respect_origin' | 'override_origin')}
+                        className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-3 py-1.5 text-xs text-zinc-205 focus:outline-none"
+                      >
+                        <option value="respect_origin">Respect Origin Headers</option>
+                        <option value="override_origin">Override Cache TTL (Custom)</option>
+                      </select>
+                    </div>
+
+                    {ruleTtlMode === 'override_origin' && (
+                      <div className="flex gap-4 items-center animate-fade-in">
+                        <div className="flex flex-col gap-1 flex-1">
+                          <label className="text-[10px] text-zinc-500 font-bold">Edge TTL (seconds)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="e.g. 14400 (4 hours)"
+                            value={ruleTtl}
+                            onChange={(e) => setRuleTtl(Number(e.target.value))}
+                            className="w-full bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none font-mono"
+                            required
+                          />
+                        </div>
+                        <div className="text-[10px] text-zinc-500 mt-4 shrink-0 font-bold self-center">
+                          {(() => {
+                            const sec = Number(ruleTtl);
+                            if (isNaN(sec) || sec <= 0) return '';
+                            if (sec < 60) return `(${sec}s)`;
+                            if (sec < 3600) return `(${(sec / 60).toFixed(1)}m)`;
+                            if (sec < 86400) return `(${(sec / 3600).toFixed(1)}h)`;
+                            return `(${(sec / 86400).toFixed(1)}d)`;
+                          })()}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="border-t border-zinc-850/60 my-1" />
+
+                  {/* Browser Cache TTL block */}
+                  <div className="flex flex-col gap-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-zinc-300">Browser Cache TTL</span>
+                      <select
+                        value={ruleBrowserTtlMode}
+                        onChange={(e) => setRuleBrowserTtlMode(e.target.value as 'respect_origin' | 'override_origin')}
+                        className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-3 py-1.5 text-xs text-zinc-205 focus:outline-none"
+                      >
+                        <option value="respect_origin">Respect Origin Headers</option>
+                        <option value="override_origin">Override Browser Cache TTL (Custom)</option>
+                      </select>
+                    </div>
+
+                    {ruleBrowserTtlMode === 'override_origin' && (
+                      <div className="flex gap-4 items-center animate-fade-in animate-fade-in mt-1">
+                        <div className="flex flex-col gap-1 flex-1">
+                          <label className="text-[10px] text-zinc-500 font-bold">Browser TTL (seconds)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="e.g. 14400 (4 hours)"
+                            value={ruleBrowserTtl}
+                            onChange={(e) => setRuleBrowserTtl(Number(e.target.value))}
+                            className="w-full bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none font-mono"
+                            required
+                          />
+                        </div>
+                        <div className="text-[10px] text-zinc-500 mt-4 shrink-0 font-bold self-center">
+                          {(() => {
+                            const sec = Number(ruleBrowserTtl);
+                            if (isNaN(sec) || sec <= 0) return '';
+                            if (sec < 60) return `(${sec}s)`;
+                            if (sec < 3600) return `(${(sec / 60).toFixed(1)}m)`;
+                            if (sec < 86400) return `(${(sec / 3600).toFixed(1)}h)`;
+                            return `(${(sec / 86400).toFixed(1)}d)`;
+                          })()}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="border-t border-zinc-850/60 my-1" />
+
+                  {/* Status Code TTL block */}
+                  <div className="flex flex-col gap-3">
+                    <span className="font-semibold text-zinc-300">Status Code TTL Overrides</span>
+                    
+                    {/* List of existing overrides */}
+                    {ruleStatusCodeTtls.length > 0 && (
+                      <div className="flex flex-col gap-2 bg-zinc-950/25 p-3 rounded-xl border border-zinc-850">
+                        {ruleStatusCodeTtls.map((item, idx) => (
+                          <div key={idx} className="flex justify-between items-center text-xs">
+                            <span className="text-zinc-400 font-semibold">
+                              Status: <span className="text-orange-500 font-mono">
+                                {item.to === undefined || item.to === null
+                                  ? `>= ${item.from}`
+                                  : item.from === item.to
+                                    ? item.from
+                                    : `${item.from}-${item.to}`}
+                              </span>
+                            </span>
+                            <div className="flex items-center gap-3">
+                              <span className="text-zinc-300 font-mono">
+                                TTL: {item.value}s 
+                                {(() => {
+                                  if (item.value < 60) return ` (${item.value}s)`;
+                                  if (item.value < 3600) return ` (${(item.value / 60).toFixed(0)}m)`;
+                                  if (item.value < 86400) return ` (${(item.value / 3600).toFixed(0)}h)`;
+                                  return ` (${(item.value / 86400).toFixed(0)}d)`;
+                                })()}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRuleStatusCodeTtls(prev => prev.filter((_, i) => i !== idx));
+                                }}
+                                className="text-rose-500 hover:text-rose-455 font-semibold cursor-pointer text-[10px]"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Inline form to add status code TTL */}
+                    <div className="flex items-end gap-3 bg-zinc-950/30 p-3 rounded-xl border border-zinc-850/60">
+                      <div className="flex-1 flex flex-col gap-1">
+                        <label className="text-[10px] text-zinc-500 font-bold">Status Code or Range</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. 200, 301-302, >=201"
+                          value={newStatusRange}
+                          onChange={(e) => setNewStatusRange(e.target.value)}
+                          className="w-full bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none"
+                        />
+                      </div>
+                      <div className="flex-1 flex flex-col gap-1">
+                        <label className="text-[10px] text-zinc-500 font-bold">TTL (seconds)</label>
+                        <input
+                          type="number"
+                          placeholder="e.g. 3600"
+                          value={newStatusTtl}
+                          onChange={(e) => setNewStatusTtl(e.target.value)}
+                          min={0}
+                          className="w-full bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none font-mono"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const rangeStr = newStatusRange.trim();
+                          const ttlVal = Number(newStatusTtl.trim());
+                          if (!rangeStr || isNaN(ttlVal) || ttlVal < 0) return;
+                          
+                          let from = 200;
+                          let to: number | undefined = 200;
+                          if (rangeStr.startsWith('>=') || rangeStr.startsWith('>')) {
+                            const numStr = rangeStr.replace(/[>=]/g, '').trim();
+                            from = Number(numStr);
+                            to = undefined;
+                          } else if (rangeStr.endsWith('+') || rangeStr.endsWith('-')) {
+                            const numStr = rangeStr.slice(0, -1).trim();
+                            from = Number(numStr);
+                            to = undefined;
+                          } else if (rangeStr.includes('-')) {
+                            const parts = rangeStr.split('-');
+                            from = Number(parts[0].trim());
+                            to = Number(parts[1].trim());
+                          } else {
+                            from = Number(rangeStr);
+                            to = from;
+                          }
+
+                          if (isNaN(from) || (to !== undefined && isNaN(to)) || from <= 0 || (to !== undefined && to <= 0)) {
+                            alert('Invalid status code range format');
+                            return;
+                          }
+
+                          setRuleStatusCodeTtls(prev => [...prev, { from, to, value: ttlVal }]);
+                          setNewStatusRange('');
+                          setNewStatusTtl('');
+                        }}
+                        className="bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs px-3 py-1.5 rounded-xl transition-colors cursor-pointer h-[32px] flex items-center justify-center font-sans shrink-0"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div className="flex justify-end gap-3 mt-4 border-t border-zinc-800 pt-4">
                 <button
