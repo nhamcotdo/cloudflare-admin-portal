@@ -41,6 +41,8 @@ interface ZoneInfo {
   name_servers: string[];
   original_name_servers: string[];
   permissions?: string[];
+  tokenId?: string;
+  tokenLabel?: string;
 }
 
 interface DnsRecord {
@@ -147,6 +149,16 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
   const [selectedCacheRuleIds, setSelectedCacheRuleIds] = useState<string[]>([]);
   const [selectedSecurityRuleIds, setSelectedSecurityRuleIds] = useState<string[]>([]);
 
+  // Clone Rule Modal State
+  const [allZones, setAllZones] = useState<ZoneInfo[]>([]);
+  const [cloneModalOpen, setCloneModalOpen] = useState(false);
+  const [ruleToClone, setRuleToClone] = useState<CloudflareRule | null>(null);
+  const [cloneRulePhase, setCloneRulePhase] = useState<'http_request_cache_settings' | 'http_request_firewall_custom'>('http_request_cache_settings');
+  const [selectedZoneIdsToClone, setSelectedZoneIdsToClone] = useState<string[]>([]);
+  const [cloneLoading, setCloneLoading] = useState(false);
+  const [cloneStatus, setCloneStatus] = useState<{ [zoneId: string]: 'pending' | 'success' | 'error' | string }>({});
+  const [cloneSearchText, setCloneSearchText] = useState('');
+
   // Rule Live Validation State
   const [ruleValidationError, setRuleValidationError] = useState<string | null>(null);
 
@@ -228,6 +240,7 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       const res = await fetch('/api/cf/zones');
       if (!res.ok) throw new Error('Failed to fetch zones list');
       const data: ZoneInfo[] = await res.json();
+      setAllZones(data);
       const match = data.find((z) => z.id === zoneId);
       if (!match) throw new Error('Zone not found in your account');
       setZone(match);
@@ -1056,6 +1069,95 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
     setRuleModalOpen(true);
   };
 
+  // Clone Rule to Multiple Domains Helpers
+  const openCloneModal = (
+    phase: 'http_request_cache_settings' | 'http_request_firewall_custom',
+    rule: CloudflareRule
+  ) => {
+    setError('');
+    setCloneRulePhase(phase);
+    setRuleToClone(rule);
+    setSelectedZoneIdsToClone([]);
+    setCloneStatus({});
+    setCloneSearchText('');
+    setCloneModalOpen(true);
+  };
+
+  const handleCloneSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ruleToClone || selectedZoneIdsToClone.length === 0) return;
+
+    setCloneLoading(true);
+    setError('');
+
+    // Prepare clean payload
+    const cleanRuleData: any = {
+      expression: ruleToClone.expression,
+      action: ruleToClone.action,
+      enabled: ruleToClone.enabled,
+      description: ruleToClone.description || '',
+    };
+
+    if (ruleToClone.action_parameters) {
+      cleanRuleData.action_parameters = ruleToClone.action_parameters;
+    }
+
+    // Initialize statuses for all selected zones to 'pending'
+    const initialStatuses: { [zoneId: string]: string } = {};
+    selectedZoneIdsToClone.forEach((id) => {
+      initialStatuses[id] = 'pending';
+    });
+    setCloneStatus(initialStatuses);
+
+    try {
+      const results = await Promise.all(
+        selectedZoneIdsToClone.map(async (targetZoneId) => {
+          // Set to 'loading'
+          setCloneStatus((prev) => ({ ...prev, [targetZoneId]: 'loading' }));
+          
+          try {
+            const targetZone = allZones.find((z) => z.id === targetZoneId);
+            const tokenId = targetZone ? targetZone.tokenId : undefined;
+
+            const res = await fetch(`/api/cf/zones/${targetZoneId}/rulesets`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                phase: cloneRulePhase,
+                action: 'add',
+                ruleData: cleanRuleData,
+                tokenId,
+              }),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              throw new Error(data.error || 'Failed to apply rule');
+            }
+            setCloneStatus((prev) => ({ ...prev, [targetZoneId]: 'success' }));
+            return { id: targetZoneId, success: true };
+          } catch (err: any) {
+            console.error(`Error cloning rule to zone ${targetZoneId}:`, err);
+            const errMsg = err.message || 'Deployment error';
+            setCloneStatus((prev) => ({ ...prev, [targetZoneId]: errMsg }));
+            return { id: targetZoneId, success: false, error: errMsg };
+          }
+        })
+      );
+
+      const failed = results.filter((r) => !r.success);
+      if (failed.length === 0) {
+        notifySuccess(`Successfully applied rule to ${selectedZoneIdsToClone.length} domain(s)!`);
+        setCloneModalOpen(false);
+      } else {
+        setError(`Rule deployment failed on ${failed.length} domain(s). Check the list for details.`);
+      }
+    } catch (err: any) {
+      setError(err.message || 'An error occurred during rule cloning.');
+    } finally {
+      setCloneLoading(false);
+    }
+  };
+
   // Copying Rules helpers
   const fetchTokensForCopy = useCallback(async () => {
     try {
@@ -1825,6 +1927,13 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                               
                               <div className="flex items-center gap-1 shrink-0">
                                 <button
+                                  onClick={() => openCloneModal('http_request_cache_settings', rule)}
+                                  className="p-1.5 text-zinc-500 hover:text-zinc-300 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
+                                  title="Clone to multiple domains"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                </button>
+                                <button
                                   onClick={() => openRuleModal('http_request_cache_settings', rule)}
                                   className="p-1.5 text-zinc-500 hover:text-zinc-300 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
                                   title="Edit rule"
@@ -1994,6 +2103,13 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                               </div>
                               
                               <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  onClick={() => openCloneModal('http_request_firewall_custom', rule)}
+                                  className="p-1.5 text-zinc-500 hover:text-zinc-300 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
+                                  title="Clone to multiple domains"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                </button>
                                 <button
                                   onClick={() => openRuleModal('http_request_firewall_custom', rule)}
                                   className="p-1.5 text-zinc-500 hover:text-zinc-300 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
@@ -3497,6 +3613,181 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* CLONE RULE MODAL */}
+      {cloneModalOpen && ruleToClone && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-2xl p-6 relative shadow-2xl animate-fade-in flex flex-col gap-5 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-zinc-200 flex items-center gap-2">
+                <Copy className="w-4 h-4 text-orange-500" />
+                <span>Clone Rule to Multiple Domains</span>
+              </h3>
+              <button onClick={() => setCloneModalOpen(false)} className="text-zinc-500 hover:text-zinc-300">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Source Rule info summary */}
+            <div className="p-4 bg-zinc-950/60 border border-zinc-850 rounded-xl flex flex-col gap-1.5 text-xs text-zinc-400">
+              <span className="font-bold text-zinc-300">Rule to Clone:</span>
+              <span className="font-semibold text-orange-500">{ruleToClone.description || 'Unnamed Rule'}</span>
+              <code className="font-mono text-[10px] text-zinc-500 bg-zinc-950 px-2 py-1 rounded border border-zinc-900 break-all mt-1">
+                {ruleToClone.expression}
+              </code>
+            </div>
+
+            {/* Filter / Search target domains */}
+            <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
+              <div className="relative flex-1">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500 text-xs">🔍</span>
+                <input
+                  type="text"
+                  placeholder="Filter domains..."
+                  value={cloneSearchText}
+                  onChange={(e) => setCloneSearchText(e.target.value)}
+                  className="w-full bg-zinc-950 border border-zinc-850 pl-8 pr-4 py-2 rounded-xl text-xs focus:outline-none focus:border-orange-500 transition-colors"
+                />
+              </div>
+
+              {/* Selection helpers */}
+              <div className="flex gap-2 shrink-0 justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const filteredZones = allZones.filter((z) => 
+                      z.id !== zoneId && 
+                      z.permissions?.includes('rules') &&
+                      z.name.toLowerCase().includes(cloneSearchText.toLowerCase())
+                    );
+                    setSelectedZoneIdsToClone(filteredZones.map(z => z.id));
+                  }}
+                  className="bg-zinc-950 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-zinc-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer"
+                >
+                  Select All Matches
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedZoneIdsToClone([])}
+                  className="bg-zinc-950 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-zinc-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer"
+                >
+                  Deselect All
+                </button>
+              </div>
+            </div>
+
+            {/* List of target zones */}
+            <div className="flex flex-col gap-2.5 max-h-[350px] overflow-y-auto pr-1 border border-zinc-850 rounded-xl p-4 bg-zinc-950/40 min-h-[150px]">
+              {(() => {
+                const targetZones = allZones.filter((z) => z.id !== zoneId);
+                const filtered = targetZones.filter((z) => 
+                  z.name.toLowerCase().includes(cloneSearchText.toLowerCase())
+                );
+
+                if (filtered.length === 0) {
+                  return (
+                    <div className="flex-1 flex items-center justify-center py-8 text-xs text-zinc-650">
+                      No other domains match the search query.
+                    </div>
+                  );
+                }
+
+                return filtered.map((z) => {
+                  const hasRulesPermission = z.permissions?.includes('rules');
+                  const isChecked = selectedZoneIdsToClone.includes(z.id);
+                  const status = cloneStatus[z.id];
+
+                  return (
+                    <label
+                      key={z.id}
+                      className={`flex items-center justify-between p-3 rounded-xl border transition-colors ${
+                        !hasRulesPermission
+                          ? 'bg-zinc-950/20 border-zinc-900 opacity-40 cursor-not-allowed'
+                          : isChecked
+                          ? 'bg-orange-500/5 border-orange-500/20 cursor-pointer'
+                          : 'bg-zinc-905 border-zinc-850/80 cursor-pointer hover:bg-zinc-800/10'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          disabled={!hasRulesPermission || cloneLoading}
+                          onChange={() => {
+                            if (isChecked) {
+                              setSelectedZoneIdsToClone((prev) => prev.filter((id) => id !== z.id));
+                            } else {
+                              setSelectedZoneIdsToClone((prev) => [...prev, z.id]);
+                            }
+                          }}
+                          className="accent-orange-500 cursor-pointer disabled:cursor-not-allowed"
+                        />
+                        <div className="min-w-0 text-xs">
+                          <span className="font-bold text-zinc-300 block truncate">{z.name}</span>
+                          <span className="text-[10px] text-zinc-550 block font-mono">ID: {z.id}</span>
+                        </div>
+                      </div>
+
+                      {/* Status / Permission Info */}
+                      <div className="shrink-0 flex items-center gap-2">
+                        {!hasRulesPermission ? (
+                          <span className="text-[9px] font-bold text-rose-500 bg-rose-500/10 border border-rose-500/20 px-2 py-0.5 rounded-full flex items-center gap-1">
+                            <Lock className="w-3 h-3" />
+                            <span>No Rules Permission</span>
+                          </span>
+                        ) : status === 'pending' ? (
+                          <span className="text-[9px] font-bold text-zinc-500 bg-zinc-800 border border-zinc-700 px-2 py-0.5 rounded-full">
+                            Pending
+                          </span>
+                        ) : status === 'loading' ? (
+                          <span className="text-[9px] font-bold text-orange-400 bg-orange-500/10 border border-orange-500/20 px-2 py-0.5 rounded-full flex items-center gap-1">
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                            <span>Applying...</span>
+                          </span>
+                        ) : status === 'success' ? (
+                          <span className="text-[9px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full flex items-center gap-1">
+                            <CheckCircle className="w-3 h-3" />
+                            <span>Applied</span>
+                          </span>
+                        ) : status ? (
+                          <span 
+                            className="text-[9px] font-bold text-rose-400 bg-rose-500/10 border border-rose-500/20 px-2 py-0.5 rounded-full cursor-help flex items-center gap-1"
+                            title={status}
+                          >
+                            <AlertCircle className="w-3 h-3" />
+                            <span>Failed</span>
+                          </span>
+                        ) : null}
+                      </div>
+                    </label>
+                  );
+                });
+              })()}
+            </div>
+
+            {/* Actions footer */}
+            <div className="flex justify-end gap-3 border-t border-zinc-800 pt-4">
+              <button
+                type="button"
+                onClick={() => setCloneModalOpen(false)}
+                disabled={cloneLoading}
+                className="px-4 py-2 border border-zinc-800 hover:bg-zinc-800 text-zinc-300 text-xs font-semibold rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleCloneSubmit}
+                disabled={cloneLoading || selectedZoneIdsToClone.length === 0}
+                className="flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white px-5 py-2 text-xs font-semibold rounded-xl disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                {cloneLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Clone to Selected ({selectedZoneIdsToClone.length})</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
