@@ -71,7 +71,7 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
 
   const router = useRouter();
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'dns' | 'cache' | 'rules' | 'analytics'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'dns' | 'cache' | 'rules' | 'analytics' | 'ssl' | 'workers'>('overview');
 
   // Loading & Error states
   const [loading, setLoading] = useState(true);
@@ -144,6 +144,53 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
 
   // Rule Live Validation State
   const [ruleValidationError, setRuleValidationError] = useState<string | null>(null);
+
+  // SSL/TLS & speed settings
+  const [sslSetting, setSslSetting] = useState<string>('off');
+  const [alwaysUseHttps, setAlwaysUseHttps] = useState<string>('off');
+  const [hstsEnabled, setHstsEnabled] = useState<boolean>(false);
+  const [hstsMaxAge, setHstsMaxAge] = useState<number>(0);
+  const [hstsSubdomains, setHstsSubdomains] = useState<boolean>(false);
+  const [hstsPreload, setHstsPreload] = useState<boolean>(false);
+  const [hstsNoSniff, setHstsNoSniff] = useState<boolean>(false);
+  const [sslSettingsLoading, setSslSettingsLoading] = useState(false);
+  const [browserCacheTtl, setBrowserCacheTtl] = useState<number>(14400);
+  const [browserCacheTtlLoading, setBrowserCacheTtlLoading] = useState(false);
+  const [isCustomTtl, setIsCustomTtl] = useState<boolean>(false);
+
+  // Redirect Rules State
+  const [redirectRules, setRedirectRules] = useState<CloudflareRule[]>([]);
+  const [redirectRulesLoading, setRedirectRulesLoading] = useState(false);
+  const [redirectModalOpen, setRedirectModalOpen] = useState(false);
+  const [editingRedirect, setEditingRedirect] = useState<CloudflareRule | null>(null);
+  const [redirectExpr, setRedirectExpr] = useState('');
+  const [redirectDesc, setRedirectDesc] = useState('');
+  const [redirectTargetUrl, setRedirectTargetUrl] = useState('');
+  const [redirectStatusCode, setRedirectStatusCode] = useState<number>(301);
+  const [redirectPreserveQuery, setRedirectPreserveQuery] = useState(true);
+  const [redirectActionLoading, setRedirectActionLoading] = useState(false);
+  const [selectedRedirectRuleIds, setSelectedRedirectRuleIds] = useState<string[]>([]);
+  const [redirectError, setRedirectError] = useState('');
+
+  // Workers Routes State
+  const [workerRoutes, setWorkerRoutes] = useState<any[]>([]);
+  const [workerRoutesLoading, setWorkerRoutesLoading] = useState(false);
+  const [workerModalOpen, setWorkerModalOpen] = useState(false);
+  const [workerPattern, setWorkerPattern] = useState('');
+  const [workerScript, setWorkerScript] = useState('');
+  const [workerActionLoading, setWorkerActionLoading] = useState(false);
+  const [workerError, setWorkerError] = useState('');
+
+  // IP Access Rules State
+  const [ipAccessRules, setIpAccessRules] = useState<any[]>([]);
+  const [ipAccessRulesLoading, setIpAccessRulesLoading] = useState(false);
+  const [ipAccessModalOpen, setIpAccessModalOpen] = useState(false);
+  const [ipAccessMode, setIpAccessMode] = useState<string>('block');
+  const [ipAccessTarget, setIpAccessTarget] = useState<string>('ip');
+  const [ipAccessValue, setIpAccessValue] = useState('');
+  const [ipAccessNotes, setIpAccessNotes] = useState('');
+  const [ipAccessActionLoading, setIpAccessActionLoading] = useState(false);
+  const [ipAccessError, setIpAccessError] = useState('');
 
   // Trigger brief success notification
   const notifySuccess = (msg: string) => {
@@ -284,6 +331,302 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
     }
   }, [zoneId, timeRange]);
 
+  // Fetch SSL/TLS & Speed Settings
+  const fetchSettings = useCallback(async () => {
+    setSslSettingsLoading(true);
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/settings`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to load settings');
+      
+      if (data.ssl && data.ssl.value) setSslSetting(data.ssl.value);
+      if (data.always_use_https && data.always_use_https.value) setAlwaysUseHttps(data.always_use_https.value);
+      if (data.browser_cache_ttl && data.browser_cache_ttl.value !== undefined) {
+        const ttlVal = data.browser_cache_ttl.value;
+        setBrowserCacheTtl(ttlVal);
+        const standardTtls = [0, 30, 60, 300, 1200, 1800, 3600, 7200, 10800, 14400, 28800, 43200, 57600, 72000, 86400, 172800, 259200, 345600, 432000, 691200, 1209600, 2592000, 5184000, 15552000, 31536000];
+        setIsCustomTtl(!standardTtls.includes(ttlVal));
+      }
+      
+      if (data.security_header && data.security_header.value?.strict_transport_security) {
+        const sts = data.security_header.value.strict_transport_security;
+        setHstsEnabled(sts.enabled);
+        setHstsMaxAge(sts.max_age);
+        setHstsSubdomains(sts.include_subdomains);
+        setHstsPreload(sts.preload);
+        setHstsNoSniff(sts.nosniff);
+      }
+    } catch (err: any) {
+      console.error('Failed to load settings:', err);
+    } finally {
+      setSslSettingsLoading(false);
+    }
+  }, [zoneId]);
+
+  // Update Zone Settings
+  const handleUpdateSetting = async (settingName: string, value: any) => {
+    setError('');
+    try {
+      if (settingName === 'browser_cache_ttl') {
+        setBrowserCacheTtlLoading(true);
+      } else {
+        setSslSettingsLoading(true);
+      }
+
+      const res = await fetch(`/api/cf/zones/${zoneId}/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ setting: settingName, value }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `Failed to update ${settingName}`);
+      
+      notifySuccess(`Successfully updated ${settingName.replace(/_/g, ' ')}`);
+      await fetchSettings();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSslSettingsLoading(false);
+      setBrowserCacheTtlLoading(false);
+    }
+  };
+
+  // Fetch Redirect Rules
+  const fetchRedirects = useCallback(async () => {
+    setRedirectRulesLoading(true);
+    setRedirectError('');
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/redirects`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to fetch redirect rules');
+      setRedirectRules(data.redirectRuleset?.rules || []);
+      setSelectedRedirectRuleIds([]);
+    } catch (err: any) {
+      setRedirectError(err.message);
+    } finally {
+      setRedirectRulesLoading(false);
+    }
+  }, [zoneId]);
+
+  // Submit Redirect Rule
+  const handleRedirectSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!redirectExpr || !redirectTargetUrl) {
+      setError('Expression and Target URL are required');
+      return;
+    }
+    setRedirectActionLoading(true);
+    setError('');
+    
+    const isEdit = !!editingRedirect;
+    const body = {
+      action: isEdit ? 'edit' : 'add',
+      ruleId: editingRedirect?.id,
+      ruleData: {
+        expression: redirectExpr,
+        description: redirectDesc,
+        enabled: true,
+        action_parameters: {
+          from_value: {
+            status_code: Number(redirectStatusCode),
+            target_url: {
+              value: redirectTargetUrl,
+            },
+            preserve_query_string: redirectPreserveQuery,
+          }
+        }
+      }
+    };
+
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/redirects`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to modify redirect rule');
+      notifySuccess(isEdit ? 'Redirect rule updated' : 'Redirect rule deployed');
+      setRedirectModalOpen(false);
+      fetchRedirects();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setRedirectActionLoading(false);
+    }
+  };
+
+  // Delete Redirect Rule
+  const handleRedirectDelete = async (id: string) => {
+    if (!confirm('Are you sure you want to delete this redirect rule?')) return;
+    setError('');
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/redirects`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete', ruleId: id }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to delete redirect rule');
+      notifySuccess('Redirect rule deleted');
+      fetchRedirects();
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  const handleRedirectBulkDelete = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    if (!confirm(`Are you sure you want to delete ${ids.length} selected redirect rule(s)?`)) return;
+    setError('');
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/redirects`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'bulk_delete', ruleIds: ids }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to bulk delete redirect rules');
+      notifySuccess('Selected redirect rules deleted');
+      setSelectedRedirectRuleIds([]);
+      fetchRedirects();
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  // Fetch Workers Routes
+  const fetchWorkers = useCallback(async () => {
+    setWorkerRoutesLoading(true);
+    setWorkerError('');
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/workers`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to fetch worker routes');
+      setWorkerRoutes(data);
+    } catch (err: any) {
+      setWorkerError(err.message);
+    } finally {
+      setWorkerRoutesLoading(false);
+    }
+  }, [zoneId]);
+
+  // Submit Worker Route
+  const handleWorkerSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!workerPattern) {
+      setError('Route pattern is required');
+      return;
+    }
+    setWorkerActionLoading(true);
+    setError('');
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/workers`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'add', pattern: workerPattern, script: workerScript }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to create worker route');
+      notifySuccess('Worker route created successfully');
+      setWorkerModalOpen(false);
+      fetchWorkers();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setWorkerActionLoading(false);
+    }
+  };
+
+  // Delete Worker Route
+  const handleWorkerDelete = async (routeId: string) => {
+    if (!confirm('Are you sure you want to delete this Worker Route?')) return;
+    setError('');
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/workers`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete', routeId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to delete worker route');
+      notifySuccess('Worker route deleted');
+      fetchWorkers();
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  // Fetch IP Access Rules
+  const fetchIpRules = useCallback(async () => {
+    setIpAccessRulesLoading(true);
+    setIpAccessError('');
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/ip-rules`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to fetch IP access rules');
+      setIpAccessRules(data);
+    } catch (err: any) {
+      setIpAccessError(err.message);
+    } finally {
+      setIpAccessRulesLoading(false);
+    }
+  }, [zoneId]);
+
+  // Submit IP Access Rule
+  const handleIpRuleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ipAccessValue) {
+      setError('Value (IP/CIDR/Country) is required');
+      return;
+    }
+    setIpAccessActionLoading(true);
+    setError('');
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/ip-rules`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'add',
+          mode: ipAccessMode,
+          configuration: {
+            target: ipAccessTarget,
+            value: ipAccessValue,
+          },
+          notes: ipAccessNotes,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to create IP access rule');
+      notifySuccess('IP Access rule deployed successfully');
+      setIpAccessModalOpen(false);
+      fetchIpRules();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setIpAccessActionLoading(false);
+    }
+  };
+
+  // Delete IP Access Rule
+  const handleIpRuleDelete = async (ruleId: string) => {
+    if (!confirm('Are you sure you want to delete this IP access rule?')) return;
+    setError('');
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/ip-rules`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete', ruleId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to delete IP access rule');
+      notifySuccess('IP Access rule deleted');
+      fetchIpRules();
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
   // Initialize and load everything
   const loadAllData = useCallback(async () => {
     setLoading(true);
@@ -294,11 +637,25 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       fetchDnsRecords(),
       fetchCacheSettings(),
       fetchRulesets(),
-      fetchSecurityLevel()
+      fetchSecurityLevel(),
+      fetchSettings(),
+      fetchRedirects(),
+      fetchWorkers(),
+      fetchIpRules()
     ]);
     
     setLoading(false);
-  }, [fetchZoneData, fetchDnsRecords, fetchCacheSettings, fetchRulesets, fetchSecurityLevel]);
+  }, [
+    fetchZoneData,
+    fetchDnsRecords,
+    fetchCacheSettings,
+    fetchRulesets,
+    fetchSecurityLevel,
+    fetchSettings,
+    fetchRedirects,
+    fetchWorkers,
+    fetchIpRules
+  ]);
 
   useEffect(() => {
     loadAllData();
@@ -839,6 +1196,8 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
           { id: 'dns', label: 'DNS Manager', icon: Server, permission: 'dns' },
           { id: 'cache', label: 'Cache Control', icon: Settings, permission: 'cache' },
           { id: 'rules', label: 'Rules & WAF', icon: Shield, permission: 'rules' },
+          { id: 'ssl', label: 'SSL/TLS', icon: Lock, permission: 'cache' },
+          { id: 'workers', label: 'Workers', icon: Zap, permission: 'rules' },
           { id: 'analytics', label: 'Traffic & Analytics', icon: Activity, permission: 'rules' },
         ].map((tab) => {
           const Icon = tab.icon;
@@ -1116,54 +1475,151 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                 </div>
               </div>
 
-              {/* Dev Mode toggle card */}
-              <div className="lg:col-span-1 bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-6">
-                <div>
-                  <h3 className="text-base font-bold text-zinc-200 flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-orange-500" />
-                    <span>Development Mode</span>
-                  </h3>
-                  <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-                    Temporarily bypass Cloudflare edge cache to immediately review changes to your static content.
-                  </p>
-                </div>
-
-                <div className="flex flex-col gap-4 bg-zinc-950/50 p-5 rounded-2xl border border-zinc-850">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold text-zinc-300">Active Status</span>
-                    <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
-                      devMode === 'on' 
-                        ? 'bg-amber-500/10 border-amber-500/20 text-amber-500' 
-                        : 'bg-zinc-850 border-zinc-800 text-zinc-500'
-                    }`}>
-                      {devMode === 'on' ? 'Active' : 'Inactive'}
-                    </span>
+              {/* Right column: Dev Mode & Browser Cache TTL */}
+              <div className="lg:col-span-1 flex flex-col gap-6">
+                {/* Dev Mode toggle card */}
+                <div className="bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-6">
+                  <div>
+                    <h3 className="text-base font-bold text-zinc-200 flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-orange-500" />
+                      <span>Development Mode</span>
+                    </h3>
+                    <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+                      Temporarily bypass Cloudflare edge cache to immediately review changes to your static content.
+                    </p>
                   </div>
 
-                  <button
-                    onClick={handleToggleDevMode}
-                    disabled={devModeLoading}
-                    className={`w-full py-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                      devMode === 'on'
-                        ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-500 border border-amber-500/25'
-                        : 'bg-orange-500 hover:bg-orange-600 text-white'
-                    }`}
-                  >
-                    {devModeLoading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : devMode === 'on' ? (
-                      <Unlock className="w-3.5 h-3.5" />
-                    ) : (
-                      <Lock className="w-3.5 h-3.5" />
-                    )}
-                    <span>{devMode === 'on' ? 'Disable Dev Mode' : 'Enable Dev Mode'}</span>
-                  </button>
+                  <div className="flex flex-col gap-4 bg-zinc-950/50 p-5 rounded-2xl border border-zinc-850">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-semibold text-zinc-300">Active Status</span>
+                      <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
+                        devMode === 'on' 
+                          ? 'bg-amber-500/10 border-amber-500/20 text-amber-500' 
+                          : 'bg-zinc-850 border-zinc-800 text-zinc-500'
+                      }`}>
+                        {devMode === 'on' ? 'Active' : 'Inactive'}
+                      </span>
+                    </div>
 
-                  <div className="flex gap-2 text-[10px] text-zinc-500 items-start leading-normal">
-                    <AlertTriangle className="w-4 h-4 shrink-0 text-zinc-600 mt-0.5" />
-                    <span>
-                      Dev mode automatically expires and switches off after 3 hours. Bypasses standard asset caches.
-                    </span>
+                    <button
+                      onClick={handleToggleDevMode}
+                      disabled={devModeLoading}
+                      className={`w-full py-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                        devMode === 'on'
+                          ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-500 border border-amber-500/25'
+                          : 'bg-orange-500 hover:bg-orange-600 text-white'
+                      }`}
+                    >
+                      {devModeLoading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : devMode === 'on' ? (
+                        <Unlock className="w-3.5 h-3.5" />
+                      ) : (
+                        <Lock className="w-3.5 h-3.5" />
+                      )}
+                      <span>{devMode === 'on' ? 'Disable Dev Mode' : 'Enable Dev Mode'}</span>
+                    </button>
+
+                    <div className="flex gap-2 text-[10px] text-zinc-500 items-start leading-normal">
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-zinc-600 mt-0.5" />
+                      <span>
+                        Dev mode automatically expires and switches off after 3 hours. Bypasses standard asset caches.
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Browser Cache TTL card */}
+                <div className="bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-6">
+                  <div>
+                    <h3 className="text-base font-bold text-zinc-200 flex items-center gap-2">
+                      <Sliders className="w-4 h-4 text-orange-500" />
+                      <span>Browser Cache TTL</span>
+                    </h3>
+                    <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+                      Control how long resources are cached by the visitor's browser.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col gap-4 bg-zinc-950/50 p-5 rounded-2xl border border-zinc-850">
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-semibold text-zinc-400">Cache Expiration Time</label>
+                      <select
+                        value={isCustomTtl ? 'custom' : browserCacheTtl}
+                        disabled={browserCacheTtlLoading}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === 'custom') {
+                            setIsCustomTtl(true);
+                          } else {
+                            setIsCustomTtl(false);
+                            const numVal = Number(val);
+                            setBrowserCacheTtl(numVal);
+                            handleUpdateSetting('browser_cache_ttl', numVal);
+                          }
+                        }}
+                        className="w-full bg-zinc-950 border border-zinc-850 px-3 py-2 rounded-xl text-xs font-semibold text-zinc-200 focus:outline-none focus:border-orange-500 transition-colors disabled:opacity-50"
+                      >
+                        <option value={0}>Bypass Cache (0s)</option>
+                        <option value={30}>30 seconds</option>
+                        <option value={60}>1 minute</option>
+                        <option value={300}>5 minutes</option>
+                        <option value={1200}>20 minutes</option>
+                        <option value={1800}>30 minutes</option>
+                        <option value={3600}>1 hour</option>
+                        <option value={7200}>2 hours</option>
+                        <option value={10800}>3 hours</option>
+                        <option value={14400}>4 hours</option>
+                        <option value={28800}>8 hours</option>
+                        <option value={43200}>12 hours</option>
+                        <option value={57600}>16 hours</option>
+                        <option value={72000}>20 hours</option>
+                        <option value={86400}>24 hours (1 day)</option>
+                        <option value={172800}>2 days</option>
+                        <option value={259200}>3 days</option>
+                        <option value={345600}>4 days</option>
+                        <option value={432000}>5 days</option>
+                        <option value={691200}>8 days</option>
+                        <option value={1209600}>14 days (2 weeks)</option>
+                        <option value={2592000}>1 month</option>
+                        <option value={5184000}>2 months</option>
+                        <option value={15552000}>6 months</option>
+                        <option value={31536000}>1 year</option>
+                        <option value="custom">Custom (seconds)</option>
+                      </select>
+                    </div>
+
+                    {isCustomTtl && (
+                      <div className="flex gap-2 items-center mt-1 animate-fade-in">
+                        <div className="flex flex-col gap-1.5 flex-1">
+                          <label className="text-[10px] font-semibold text-zinc-500">Custom TTL (seconds)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="Enter seconds (e.g. 600)"
+                            value={browserCacheTtl}
+                            disabled={browserCacheTtlLoading}
+                            onChange={(e) => setBrowserCacheTtl(Number(e.target.value))}
+                            className="w-full bg-zinc-950 border border-zinc-850 px-3 py-2 rounded-xl text-xs font-semibold text-zinc-200 focus:outline-none focus:border-orange-500 transition-colors disabled:opacity-50"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={browserCacheTtlLoading}
+                          onClick={() => handleUpdateSetting('browser_cache_ttl', browserCacheTtl)}
+                          className="bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs px-4 py-2 rounded-xl disabled:opacity-50 transition-colors cursor-pointer shrink-0 mt-5 h-[38px] flex items-center justify-center font-sans"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    )}
+
+                    {browserCacheTtlLoading && (
+                      <div className="flex items-center gap-1.5 text-[10px] text-orange-500 font-semibold justify-center">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Updating TTL setting...</span>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1440,6 +1896,537 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                   )}
                 </div>
               </div>
+
+              {/* Redirect Rules Panel */}
+              <div className="bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-5">
+                <div className="flex justify-between items-start gap-4">
+                  <div>
+                    <h3 className="text-base font-bold text-zinc-200 flex items-center gap-2">
+                      <RefreshCw className="w-4 h-4 text-orange-500" />
+                      <span>Redirect Rules</span>
+                    </h3>
+                    <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+                      Configure dynamic URL redirects for incoming traffic patterns.
+                    </p>
+                  </div>
+                  
+                  <div className="flex gap-2 shrink-0 items-center">
+                    {redirectRules.length > 0 && (
+                      <button
+                        onClick={() => {
+                          if (selectedRedirectRuleIds.length === redirectRules.length) {
+                            setSelectedRedirectRuleIds([]);
+                          } else {
+                            setSelectedRedirectRuleIds(redirectRules.map(r => r.id).filter(Boolean) as string[]);
+                          }
+                        }}
+                        className="bg-zinc-950 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-zinc-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer"
+                      >
+                        {selectedRedirectRuleIds.length === redirectRules.length ? 'Deselect All' : 'Select All'}
+                      </button>
+                    )}
+                    {selectedRedirectRuleIds.length > 0 && (
+                      <button
+                        onClick={() => handleRedirectBulkDelete(selectedRedirectRuleIds)}
+                        className="flex items-center gap-1 bg-rose-950/35 border border-rose-900 hover:bg-rose-900/40 hover:border-rose-700 text-rose-200 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer animate-fade-in"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+                        <span>Delete ({selectedRedirectRuleIds.length})</span>
+                      </button>
+                    )}
+                    <button
+                      onClick={() => {
+                        setEditingRedirect(null);
+                        setRedirectExpr('');
+                        setRedirectDesc('');
+                        setRedirectTargetUrl('');
+                        setRedirectStatusCode(301);
+                        setRedirectPreserveQuery(true);
+                        setRedirectModalOpen(true);
+                      }}
+                      className="flex items-center gap-1 bg-zinc-950 border border-zinc-800 hover:border-orange-500/30 text-zinc-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-orange-500" />
+                      <span>Add Redirect</span>
+                    </button>
+                  </div>
+                </div>
+
+                {redirectRulesLoading ? (
+                  <div className="py-8 flex items-center justify-center gap-2 text-zinc-500 text-xs">
+                    <Loader2 className="w-4 h-4 animate-spin text-orange-500" />
+                    <span>Loading Redirect Rules...</span>
+                  </div>
+                ) : redirectError ? (
+                  <div className="p-4 bg-amber-500/10 border border-amber-500/20 text-amber-500 rounded-xl flex items-start gap-2.5">
+                    <Lock className="w-4 h-4 mt-0.5 shrink-0" />
+                    <div className="flex flex-col gap-0.5">
+                      <span className="font-bold text-xs">API Scope Required</span>
+                      <span className="text-[10px] text-amber-400 leading-normal">
+                        To manage Redirect Rules, your Cloudflare API token needs the <b>Zone:Rules:Edit</b> permission.
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    {redirectRules.length === 0 ? (
+                      <div className="py-12 border border-dashed border-zinc-800 rounded-xl text-center text-xs text-zinc-650">
+                        No custom Redirect Rules configured in this zone.
+                      </div>
+                    ) : (
+                      redirectRules.map((rule, idx) => (
+                        <div 
+                          key={rule.id || idx}
+                          className={`p-4 rounded-xl border flex flex-col gap-2.5 ${
+                            rule.enabled 
+                              ? 'bg-zinc-950/40 border-zinc-850' 
+                              : 'bg-zinc-950/20 border-zinc-900 opacity-60'
+                          }`}
+                        >
+                          <div className="flex items-start gap-3">
+                            <div className="pt-1 shrink-0">
+                              <input 
+                                type="checkbox"
+                                checked={selectedRedirectRuleIds.includes(rule.id)}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedRedirectRuleIds(prev => [...prev, rule.id]);
+                                  } else {
+                                    setSelectedRedirectRuleIds(prev => prev.filter(id => id !== rule.id));
+                                  }
+                                }}
+                                className="rounded border-zinc-800 bg-zinc-950 text-orange-500 focus:ring-orange-500 focus:ring-offset-zinc-950 w-4 h-4 cursor-pointer"
+                              />
+                            </div>
+
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0 flex-1">
+                                  <span className="font-semibold text-xs text-zinc-300 block truncate">
+                                    {rule.description || `Redirect Rule #${idx + 1}`}
+                                  </span>
+                                  <span className="font-mono text-[10px] text-zinc-500 block break-all mt-1 bg-zinc-950 px-2 py-1 rounded border border-zinc-900">
+                                    If: {rule.expression}
+                                  </span>
+                                  <span className="text-[10px] text-zinc-400 block mt-1">
+                                    Redirect to: <code className="text-orange-400 font-bold">{rule.action_parameters?.from_value?.target_url?.value}</code>
+                                  </span>
+                                </div>
+                                
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    onClick={() => {
+                                      setEditingRedirect(rule);
+                                      setRedirectExpr(rule.expression);
+                                      setRedirectDesc(rule.description || '');
+                                      setRedirectTargetUrl(rule.action_parameters?.from_value?.target_url?.value || '');
+                                      setRedirectStatusCode(rule.action_parameters?.from_value?.status_code || 301);
+                                      setRedirectPreserveQuery(rule.action_parameters?.from_value?.preserve_query_string !== false);
+                                      setRedirectModalOpen(true);
+                                    }}
+                                    className="p-1.5 text-zinc-500 hover:text-zinc-300 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
+                                    title="Edit rule"
+                                  >
+                                    <Edit2 className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    onClick={() => handleRedirectDelete(rule.id)}
+                                    className="p-1.5 text-zinc-500 hover:text-rose-500 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
+                                    title="Delete rule"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                              
+                              <div className="flex items-center justify-between text-[10px] border-t border-zinc-900/50 pt-2 mt-2.5 text-zinc-500">
+                                <span className="flex items-center gap-1 font-semibold text-orange-500">
+                                  <span>Type: HTTP {rule.action_parameters?.from_value?.status_code || 301}</span>
+                                  {rule.action_parameters?.from_value?.preserve_query_string && <span>(Preserves Query)</span>}
+                                </span>
+                                
+                                <span>{rule.enabled ? 'Active' : 'Disabled'}</span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* IP Access Rules Panel */}
+              <div className="bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-5">
+                <div className="flex justify-between items-start gap-4">
+                  <div>
+                    <h3 className="text-base font-bold text-zinc-200 flex items-center gap-2">
+                      <Shield className="w-4 h-4 text-orange-500" />
+                      <span>IP Access Rules (Tường lửa IP)</span>
+                    </h3>
+                    <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+                      Quickly block, challenge, or bypass specific IP addresses, CIDR blocks, or countries.
+                    </p>
+                  </div>
+                  
+                  <button
+                    onClick={() => {
+                      setIpAccessValue('');
+                      setIpAccessNotes('');
+                      setIpAccessMode('block');
+                      setIpAccessTarget('ip');
+                      setIpAccessModalOpen(true);
+                    }}
+                    className="flex items-center gap-1 bg-zinc-950 border border-zinc-800 hover:border-orange-500/30 text-zinc-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-orange-500" />
+                    <span>Add IP Rule</span>
+                  </button>
+                </div>
+
+                {ipAccessRulesLoading ? (
+                  <div className="py-8 flex items-center justify-center gap-2 text-zinc-500 text-xs">
+                    <Loader2 className="w-4 h-4 animate-spin text-orange-500" />
+                    <span>Loading IP Access Rules...</span>
+                  </div>
+                ) : ipAccessError ? (
+                  <div className="p-4 bg-amber-500/10 border border-amber-500/20 text-amber-500 rounded-xl flex items-start gap-2.5">
+                    <Lock className="w-4 h-4 mt-0.5 shrink-0" />
+                    <div className="flex flex-col gap-0.5">
+                      <span className="font-bold text-xs">API Scope Required</span>
+                      <span className="text-[10px] text-amber-400 leading-normal">
+                        To manage IP Access Rules, your Cloudflare API token needs the <b>Zone:Firewall Services:Edit</b> or <b>Zone:WAF:Edit</b> permission.
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    {ipAccessRules.length === 0 ? (
+                      <div className="py-12 border border-dashed border-zinc-800 rounded-xl text-center text-xs text-zinc-650">
+                        No custom IP Access Rules configured in this zone.
+                      </div>
+                    ) : (
+                      ipAccessRules.map((rule, idx) => (
+                        <div 
+                          key={rule.id || idx}
+                          className="p-4 rounded-xl border bg-zinc-950/40 border-zinc-850 flex flex-col gap-2.5"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${
+                                  rule.mode === 'block'
+                                    ? 'bg-rose-500/10 border-rose-500/20 text-rose-400'
+                                    : rule.mode === 'challenge' || rule.mode === 'js_challenge'
+                                    ? 'bg-amber-500/10 border-amber-500/20 text-amber-500'
+                                    : 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+                                }`}>
+                                  {rule.mode.replace('_', ' ')}
+                                </span>
+                                <span className="font-mono text-xs font-bold text-zinc-200">
+                                  {rule.configuration?.value}
+                                </span>
+                                <span className="text-[10px] text-zinc-500 font-semibold font-mono">
+                                  ({rule.configuration?.target})
+                                </span>
+                              </div>
+                              
+                              {rule.notes && (
+                                <p className="text-[11px] text-zinc-400 mt-2 italic bg-zinc-950 px-2 py-1 rounded border border-zinc-900 inline-block">
+                                  Note: {rule.notes}
+                                </p>
+                              )}
+                            </div>
+                            
+                            <button
+                              onClick={() => handleIpRuleDelete(rule.id)}
+                              className="p-1.5 text-zinc-500 hover:text-rose-500 rounded hover:bg-zinc-900 transition-colors cursor-pointer shrink-0"
+                              title="Delete rule"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB: SSL/TLS */}
+          {activeTab === 'ssl' && (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 animate-fade-in">
+              {/* SSL Encryption Mode selector */}
+              <div className="lg:col-span-2 bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-6">
+                <div>
+                  <h3 className="text-base font-bold text-zinc-200 flex items-center gap-2">
+                    <Lock className="w-4 h-4 text-orange-500" />
+                    <span>SSL/TLS Encryption Mode</span>
+                  </h3>
+                  <p className="text-xs text-zinc-500 mt-1 leading-relaxed">
+                    Control how Cloudflare encrypts traffic between visitors, Cloudflare edge, and your origin server.
+                  </p>
+                </div>
+
+                {sslSettingsLoading ? (
+                  <div className="py-16 flex items-center justify-center gap-2 text-zinc-500 text-xs">
+                    <Loader2 className="w-4 h-4 animate-spin text-orange-500" />
+                    <span>Fetching SSL settings...</span>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {[
+                      { id: 'off', label: 'Off', desc: 'No encryption (HTTP only). Visitor to Cloudflare is HTTP, and Cloudflare to Origin is HTTP.' },
+                      { id: 'flexible', label: 'Flexible', desc: 'Encrypts visitor traffic to Cloudflare. Connections to origin are over unencrypted HTTP.' },
+                      { id: 'full', label: 'Full', desc: 'Encrypts traffic end-to-end. Allows self-signed SSL certificate on the origin server.' },
+                      { id: 'strict', label: 'Full (Strict)', desc: 'Encrypts traffic end-to-end. Requires a valid, trusted SSL certificate on the origin.' },
+                    ].map((mode) => (
+                      <button
+                        key={mode.id}
+                        onClick={() => handleUpdateSetting('ssl', mode.id)}
+                        className={`p-5 rounded-xl border text-left flex flex-col gap-2 transition-all cursor-pointer ${
+                          sslSetting === mode.id
+                            ? 'bg-orange-500/10 border-orange-500 shadow-md shadow-orange-500/5'
+                            : 'bg-zinc-950/40 border-zinc-850 hover:border-zinc-750'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-sm text-zinc-200">{mode.label}</span>
+                          <span className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${
+                            sslSetting === mode.id ? 'border-orange-500 bg-orange-500' : 'border-zinc-700'
+                          }`}>
+                            {sslSetting === mode.id && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-zinc-400 leading-normal">{mode.desc}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Always Use HTTPS & HSTS Settings Card */}
+              <div className="lg:col-span-1 flex flex-col gap-6">
+                {/* Always Use HTTPS Card */}
+                <div className="bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-6">
+                  <div>
+                    <h3 className="text-base font-bold text-zinc-200 flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-orange-500" />
+                      <span>Always Use HTTPS</span>
+                    </h3>
+                    <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+                      Automatically redirect all unencrypted HTTP requests to HTTPS.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-between bg-zinc-950/50 p-5 rounded-2xl border border-zinc-850">
+                    <span className="text-sm font-semibold text-zinc-300">HTTPS Redirects</span>
+                    <button
+                      disabled={sslSettingsLoading}
+                      onClick={() => handleUpdateSetting('always_use_https', alwaysUseHttps === 'on' ? 'off' : 'on')}
+                      className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                        alwaysUseHttps === 'on'
+                          ? 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-400'
+                          : 'bg-zinc-850 border border-zinc-800 text-zinc-400'
+                      }`}
+                    >
+                      {alwaysUseHttps === 'on' ? 'Enabled' : 'Disabled'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* HSTS settings card */}
+                <div className="bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-6">
+                  <div>
+                    <h3 className="text-base font-bold text-zinc-200 flex items-center gap-2">
+                      <Shield className="w-4 h-4 text-orange-500" />
+                      <span>HSTS (HTTP Strict Transport Security)</span>
+                    </h3>
+                    <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+                      Enforce strict HTTPS compliance for visitors' browsers.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col gap-4 bg-zinc-950/50 p-5 rounded-2xl border border-zinc-850 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-zinc-350">HSTS Enabled</span>
+                      <button
+                        disabled={sslSettingsLoading}
+                        onClick={() => {
+                          const val = {
+                            strict_transport_security: {
+                              enabled: !hstsEnabled,
+                              max_age: hstsMaxAge || 86400,
+                              include_subdomains: hstsSubdomains,
+                              preload: hstsPreload,
+                              nosniff: hstsNoSniff,
+                            }
+                          };
+                          handleUpdateSetting('security_header', val);
+                        }}
+                        className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                          hstsEnabled
+                            ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+                            : 'bg-zinc-850 border-zinc-800 text-zinc-400'
+                        }`}
+                      >
+                        {hstsEnabled ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
+
+                    {hstsEnabled && (
+                      <div className="flex flex-col gap-3 border-t border-zinc-900/50 pt-3 mt-1 text-[11px] text-zinc-400">
+                        <div className="flex items-center justify-between">
+                          <span>Include Subdomains</span>
+                          <input
+                            type="checkbox"
+                            checked={hstsSubdomains}
+                            disabled={sslSettingsLoading}
+                            onChange={(e) => {
+                              const val = {
+                                strict_transport_security: {
+                                  enabled: hstsEnabled,
+                                  max_age: hstsMaxAge,
+                                  include_subdomains: e.target.checked,
+                                  preload: hstsPreload,
+                                  nosniff: hstsNoSniff,
+                                }
+                              };
+                              handleUpdateSetting('security_header', val);
+                            }}
+                            className="rounded border-zinc-800 bg-zinc-950 text-orange-500 focus:ring-orange-500 w-4 h-4 cursor-pointer"
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between">
+                          <span>Preload Mode</span>
+                          <input
+                            type="checkbox"
+                            checked={hstsPreload}
+                            disabled={sslSettingsLoading}
+                            onChange={(e) => {
+                              const val = {
+                                strict_transport_security: {
+                                  enabled: hstsEnabled,
+                                  max_age: hstsMaxAge,
+                                  include_subdomains: hstsSubdomains,
+                                  preload: e.target.checked,
+                                  nosniff: hstsNoSniff,
+                                }
+                              };
+                              handleUpdateSetting('security_header', val);
+                            }}
+                            className="rounded border-zinc-800 bg-zinc-950 text-orange-500 focus:ring-orange-500 w-4 h-4 cursor-pointer"
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between">
+                          <span>NoSniff Header</span>
+                          <input
+                            type="checkbox"
+                            checked={hstsNoSniff}
+                            disabled={sslSettingsLoading}
+                            onChange={(e) => {
+                              const val = {
+                                strict_transport_security: {
+                                  enabled: hstsEnabled,
+                                  max_age: hstsMaxAge,
+                                  include_subdomains: hstsSubdomains,
+                                  preload: hstsPreload,
+                                  nosniff: e.target.checked,
+                                }
+                              };
+                              handleUpdateSetting('security_header', val);
+                            }}
+                            className="rounded border-zinc-800 bg-zinc-950 text-orange-500 focus:ring-orange-500 w-4 h-4 cursor-pointer"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: WORKERS ROUTING */}
+          {activeTab === 'workers' && (
+            <div className="bg-zinc-900/50 border border-zinc-850 rounded-2xl p-6 flex flex-col gap-6 animate-fade-in">
+              <div className="flex justify-between items-start gap-4">
+                <div>
+                  <h3 className="text-base font-bold text-zinc-200 flex items-center gap-2">
+                    <Zap className="w-4 h-4 text-orange-500" />
+                    <span>Workers Routes</span>
+                  </h3>
+                  <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+                    Map url route patterns to specific cloudflare workers scripts running on your account.
+                  </p>
+                </div>
+                
+                <button
+                  onClick={() => {
+                    setWorkerPattern('');
+                    setWorkerScript('');
+                    setWorkerModalOpen(true);
+                  }}
+                  className="flex items-center gap-1.5 bg-zinc-950 border border-zinc-800 hover:border-orange-500/30 text-zinc-300 font-semibold px-4 py-2 rounded-xl text-xs transition-all cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Route</span>
+                </button>
+              </div>
+
+              {workerRoutesLoading ? (
+                <div className="py-12 flex items-center justify-center gap-2 text-zinc-500 text-xs">
+                  <Loader2 className="w-4 h-4 animate-spin text-orange-500" />
+                  <span>Loading worker routes...</span>
+                </div>
+              ) : workerError ? (
+                <div className="p-5 bg-amber-500/10 border border-amber-500/20 text-amber-500 rounded-xl flex items-start gap-3">
+                  <Lock className="w-5 h-5 mt-0.5 shrink-0" />
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-bold text-sm">Authentication / API Scope Required</span>
+                    <span className="text-xs text-amber-400 leading-normal">
+                      To manage Workers Routes, your Cloudflare API token needs the <b>Account:Workers Scripts:Edit</b> and <b>Zone:Workers Routes:Edit</b> permissions.
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  {workerRoutes.length === 0 ? (
+                    <div className="py-12 border border-dashed border-zinc-800 rounded-xl text-center text-xs text-zinc-650">
+                      No Worker Routes mapped in this zone.
+                    </div>
+                  ) : (
+                    workerRoutes.map((route, idx) => (
+                      <div 
+                        key={route.id || idx}
+                        className="p-4 rounded-xl border bg-zinc-950/40 border-zinc-850 flex items-start justify-between gap-4"
+                      >
+                        <div className="min-w-0 flex-1 flex flex-col gap-1">
+                          <span className="font-mono text-xs font-bold text-zinc-200 break-all bg-zinc-950/80 px-2.5 py-1 rounded border border-zinc-900 self-start">
+                            {route.pattern}
+                          </span>
+                          <div className="flex items-center gap-1.5 text-[10px] text-zinc-500 mt-1.5 px-0.5">
+                            <Zap className="w-3 h-3 text-orange-500 fill-orange-500/10" />
+                            <span>Script: <code className="text-zinc-400 font-bold">{route.script || '(None)'}</code></span>
+                          </div>
+                        </div>
+
+                        <button
+                          onClick={() => handleWorkerDelete(route.id)}
+                          className="p-2 text-zinc-400 hover:text-rose-500 hover:bg-zinc-900 rounded-lg transition-colors cursor-pointer shrink-0"
+                          title="Delete route"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -2268,6 +3255,274 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                 <span>Import Selected ({selectedRulesToCopy.length})</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* REDIRECT RULE MODAL */}
+      {redirectModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-xl p-6 relative shadow-2xl animate-fade-in flex flex-col gap-5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-zinc-200">
+                {editingRedirect ? 'Edit Redirect Rule' : 'Create Redirect Rule'}
+              </h3>
+              <button onClick={() => setRedirectModalOpen(false)} className="text-zinc-500 hover:text-zinc-300">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleRedirectSubmit} className="flex flex-col gap-4">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-zinc-400 font-bold">Rule Description</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Redirect old blog to new blog"
+                  value={redirectDesc}
+                  onChange={(e) => setRedirectDesc(e.target.value)}
+                  className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-4 py-2 text-xs text-zinc-200 placeholder-zinc-650 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-zinc-400 font-bold">When incoming requests match (Expression)</label>
+                  <span className="text-[10px] text-zinc-500">e.g. http.request.uri.path contains &quot;/old-blog&quot;</span>
+                </div>
+                <textarea
+                  rows={3}
+                  placeholder="(http.request.uri.path eq &quot;/old-path&quot;)"
+                  value={redirectExpr}
+                  onChange={(e) => setRedirectExpr(e.target.value)}
+                  className="w-full bg-zinc-950 border border-zinc-800 focus:border-orange-500 text-zinc-200 p-3 rounded-xl text-xs font-mono focus:outline-none"
+                  required
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-zinc-400 font-bold">Target URL</label>
+                <input
+                  type="text"
+                  placeholder="e.g. https://example.com/new-path"
+                  value={redirectTargetUrl}
+                  onChange={(e) => setRedirectTargetUrl(e.target.value)}
+                  className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-4 py-2 text-xs text-zinc-200 placeholder-zinc-650 focus:outline-none"
+                  required
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-semibold text-zinc-400 font-bold">Status Code</label>
+                  <select
+                    value={redirectStatusCode}
+                    onChange={(e) => setRedirectStatusCode(Number(e.target.value))}
+                    className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none"
+                  >
+                    <option value={301}>301 Moved Permanently</option>
+                    <option value={302}>302 Found (Temporary)</option>
+                    <option value={307}>307 Temporary Redirect</option>
+                    <option value={308}>308 Permanent Redirect</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-3 mt-4">
+                  <button
+                    type="button"
+                    onClick={() => setRedirectPreserveQuery(!redirectPreserveQuery)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                      redirectPreserveQuery ? 'bg-orange-500' : 'bg-zinc-700'
+                    }`}
+                  >
+                    <span className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                      redirectPreserveQuery ? 'translate-x-5' : 'translate-x-0'
+                    }`} />
+                  </button>
+                  <div className="flex flex-col">
+                    <span className="text-xs font-bold text-zinc-350 font-sans">Preserve Query</span>
+                    <span className="text-[10px] text-zinc-550">
+                      Forward query string to target URL
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-3 mt-4 border-t border-zinc-800 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setRedirectModalOpen(false)}
+                  className="px-4 py-2 border border-zinc-800 hover:bg-zinc-800 text-zinc-300 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={redirectActionLoading}
+                  className="flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white px-5 py-2 text-xs font-semibold rounded-xl disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  {redirectActionLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{editingRedirect ? 'Deploy Updates' : 'Deploy Rule'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* WORKER ROUTE MODAL */}
+      {workerModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-lg p-6 relative shadow-2xl animate-fade-in flex flex-col gap-5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-zinc-200">
+                Add Worker Route
+              </h3>
+              <button onClick={() => setWorkerModalOpen(false)} className="text-zinc-500 hover:text-zinc-300">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleWorkerSubmit} className="flex flex-col gap-4">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-zinc-400 font-bold">Route Pattern</label>
+                <input
+                  type="text"
+                  placeholder="e.g. example.com/api/* or *example.com/images/*"
+                  value={workerPattern}
+                  onChange={(e) => setWorkerPattern(e.target.value)}
+                  className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-4 py-2 text-xs text-zinc-200 placeholder-zinc-650 focus:outline-none font-mono"
+                  required
+                />
+                <span className="text-[10px] text-zinc-500">Specify wildcards to match paths or domains.</span>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-zinc-400 font-bold">Worker Script Name</label>
+                <input
+                  type="text"
+                  placeholder="e.g. my-api-worker"
+                  value={workerScript}
+                  onChange={(e) => setWorkerScript(e.target.value)}
+                  className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-4 py-2 text-xs text-zinc-200 placeholder-zinc-650 focus:outline-none"
+                />
+                <span className="text-[10px] text-zinc-500">The name of the Worker script to trigger for this route. Use blank/none to bypass.</span>
+              </div>
+
+              <div className="flex justify-end gap-3 mt-4 border-t border-zinc-800 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setWorkerModalOpen(false)}
+                  className="px-4 py-2 border border-zinc-800 hover:bg-zinc-800 text-zinc-300 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={workerActionLoading}
+                  className="flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white px-5 py-2 text-xs font-semibold rounded-xl disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  {workerActionLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Save Route</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* IP ACCESS RULE MODAL */}
+      {ipAccessModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-lg p-6 relative shadow-2xl animate-fade-in flex flex-col gap-5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-zinc-200">
+                Add IP Access Rule
+              </h3>
+              <button onClick={() => setIpAccessModalOpen(false)} className="text-zinc-500 hover:text-zinc-300">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleIpRuleSubmit} className="flex flex-col gap-4">
+              <div className="grid grid-cols-2 gap-4">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-semibold text-zinc-400 font-bold">Rule Action</label>
+                  <select
+                    value={ipAccessMode}
+                    onChange={(e) => setIpAccessMode(e.target.value)}
+                    className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none"
+                  >
+                    <option value="block">Block</option>
+                    <option value="challenge">Interactive Challenge (CAPTCHA)</option>
+                    <option value="js_challenge">JS Challenge</option>
+                    <option value="whitelist">Bypass (Whitelist)</option>
+                  </select>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-semibold text-zinc-400 font-bold">Match Target</label>
+                  <select
+                    value={ipAccessTarget}
+                    onChange={(e) => setIpAccessTarget(e.target.value)}
+                    className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none"
+                  >
+                    <option value="ip">IP Address</option>
+                    <option value="ip_range">IP Range (CIDR)</option>
+                    <option value="asn">AS Number (ASN)</option>
+                    <option value="country">Country</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-zinc-400 font-bold">Target Value</label>
+                <input
+                  type="text"
+                  placeholder={
+                    ipAccessTarget === 'ip'
+                      ? 'e.g. 192.0.2.1'
+                      : ipAccessTarget === 'ip_range'
+                      ? 'e.g. 192.0.2.0/24'
+                      : ipAccessTarget === 'asn'
+                      ? 'e.g. AS13335'
+                      : 'e.g. US'
+                  }
+                  value={ipAccessValue}
+                  onChange={(e) => setIpAccessValue(e.target.value)}
+                  className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-4 py-2 text-xs text-zinc-200 placeholder-zinc-650 focus:outline-none font-mono"
+                  required
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-zinc-400 font-bold">Notes / Description</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Block bad scraper bot or Whitelist office IP"
+                  value={ipAccessNotes}
+                  onChange={(e) => setIpAccessNotes(e.target.value)}
+                  className="bg-zinc-950 border border-zinc-800 focus:border-orange-500 rounded-xl px-4 py-2 text-xs text-zinc-200 placeholder-zinc-650 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex justify-end gap-3 mt-4 border-t border-zinc-800 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setIpAccessModalOpen(false)}
+                  className="px-4 py-2 border border-zinc-800 hover:bg-zinc-800 text-zinc-300 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={ipAccessActionLoading}
+                  className="flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white px-5 py-2 text-xs font-semibold rounded-xl disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  {ipAccessActionLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Deploy Rule</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
