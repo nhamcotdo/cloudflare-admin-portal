@@ -2773,10 +2773,29 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                   {/* SVG Charts section */}
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     {/* SVG Requests Line Chart */}
-                    <div className="bg-zinc-900/40 border border-zinc-850 p-6 rounded-2xl flex flex-col gap-4">
-                      <div>
-                        <h4 className="font-bold text-sm text-zinc-300">Requests ({timeRange === '30m' ? 'Last 30 Mins' : timeRange === '24h' ? 'Last 24 Hours' : timeRange === '7d' ? 'Last 7 Days' : 'Last 30 Days'})</h4>
-                        <p className="text-[10px] text-zinc-500 mt-0.5">Total requests vs cached requests</p>
+                    <div className="bg-zinc-900/40 border border-zinc-850 p-6 rounded-2xl flex flex-col gap-5">
+                      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                        <div>
+                          <h4 className="font-bold text-sm text-zinc-300">Requests ({timeRange === '30m' ? 'Last 30 Mins' : timeRange === '24h' ? 'Last 24 Hours' : timeRange === '7d' ? 'Last 7 Days' : 'Last 30 Days'})</h4>
+                          <p className="text-[10px] text-zinc-500 mt-0.5">Total requests vs cached requests</p>
+                        </div>
+                        
+                        <div className="flex items-center gap-4 text-xs font-mono shrink-0">
+                          <div className="flex flex-col items-end">
+                            <span className="text-[9px] text-zinc-500 font-bold uppercase tracking-wider">Total</span>
+                            <span className="font-bold text-zinc-200">{analyticsData.summary.totalRequests.toLocaleString()}</span>
+                          </div>
+                          <div className="flex flex-col items-end border-l border-zinc-850 pl-3">
+                            <span className="text-[9px] text-zinc-500 font-bold uppercase tracking-wider">Cached</span>
+                            <span className="font-bold text-emerald-400">
+                              {(analyticsData.summary.totalCachedRequests ?? 0).toLocaleString()}
+                            </span>
+                          </div>
+                          <div className="flex flex-col items-end border-l border-zinc-850 pl-3">
+                            <span className="text-[9px] text-zinc-500 font-bold uppercase tracking-wider">Ratio</span>
+                            <span className="font-bold text-blue-400">{analyticsData.summary.requestCacheRatio}%</span>
+                          </div>
+                        </div>
                       </div>
 
                       {analyticsData.history.length === 0 ? (
@@ -2817,6 +2836,12 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                                 gridLines.push({ y, val: Math.round(val) });
                               }
 
+                              const formatRequestsLabel = (val: number) => {
+                                if (val >= 1000000) return `${(val / 1000000).toFixed(1)}M`;
+                                if (val >= 1000) return `${(val / 1000).toFixed(0)}K`;
+                                return val.toString();
+                              };
+
                               const formatLabel = (dtStr: string) => {
                                 if (!dtStr) return '';
                                 const dt = new Date(dtStr);
@@ -2830,7 +2855,7 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                               const labelInterval = Math.max(1, Math.floor(history.length / 5));
 
                               return (
-                                <svg viewBox={`0 0 ${chartW} ${chartH}`} className="w-full h-full overflow-visible font-mono text-[9px] fill-zinc-650">
+                                <svg viewBox={`0 0 ${chartW} ${chartH}`} className="w-full h-full overflow-visible font-mono text-[9px] fill-zinc-400">
                                   <defs>
                                     <linearGradient id="totalGrad" x1="0" y1="0" x2="0" y2="1">
                                       <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.25"/>
@@ -2845,7 +2870,7 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                                   {/* Grid Lines and Labels */}
                                   {gridLines.map((line, idx) => (
                                     <g key={idx}>
-                                      <text x={padL - 10} y={line.y + 3} textAnchor="end">{line.val}</text>
+                                      <text x={padL - 10} y={line.y + 3} textAnchor="end">{formatRequestsLabel(line.val)}</text>
                                       <line x1={padL} y1={line.y} x2={chartW - padR} y2={line.y} stroke="#27272a" strokeWidth="1" strokeDasharray="3,3" />
                                     </g>
                                   ))}
@@ -2880,10 +2905,41 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                     </div>
 
                     {/* SVG Bandwidth Line Chart */}
-                    <div className="bg-zinc-900/40 border border-zinc-850 p-6 rounded-2xl flex flex-col gap-4">
-                      <div>
-                        <h4 className="font-bold text-sm text-zinc-300">Bandwidth ({timeRange === '30m' ? 'Last 30 Mins' : timeRange === '24h' ? 'Last 24 Hours' : timeRange === '7d' ? 'Last 7 Days' : 'Last 30 Days'})</h4>
-                        <p className="text-[10px] text-zinc-500 mt-0.5">Total data served vs cached data</p>
+                    <div className="bg-zinc-900/40 border border-zinc-850 p-6 rounded-2xl flex flex-col gap-5">
+                      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                        <div>
+                          <h4 className="font-bold text-sm text-zinc-300">Bandwidth ({timeRange === '30m' ? 'Last 30 Mins' : timeRange === '24h' ? 'Last 24 Hours' : timeRange === '7d' ? 'Last 7 Days' : 'Last 30 Days'})</h4>
+                          <p className="text-[10px] text-zinc-500 mt-0.5">Total data served vs cached data</p>
+                        </div>
+                        
+                        <div className="flex items-center gap-4 text-xs font-mono shrink-0">
+                          <div className="flex flex-col items-end">
+                            <span className="text-[9px] text-zinc-500 font-bold uppercase tracking-wider">Total</span>
+                            <span className="font-bold text-zinc-200">
+                              {(() => {
+                                const bytes = analyticsData.summary.totalBytes;
+                                if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+                                if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+                                return `${(bytes / 1024).toFixed(2)} KB`;
+                              })()}
+                            </span>
+                          </div>
+                          <div className="flex flex-col items-end border-l border-zinc-850 pl-3">
+                            <span className="text-[9px] text-zinc-500 font-bold uppercase tracking-wider">Saved</span>
+                            <span className="font-bold text-emerald-400">
+                              {(() => {
+                                const cached = analyticsData.summary.totalCachedBytes;
+                                if (cached >= 1024 * 1024 * 1024) return `${(cached / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+                                if (cached >= 1024 * 1024) return `${(cached / (1024 * 1024)).toFixed(2)} MB`;
+                                return `${(cached / 1024).toFixed(2)} KB`;
+                              })()}
+                            </span>
+                          </div>
+                          <div className="flex flex-col items-end border-l border-zinc-850 pl-3">
+                            <span className="text-[9px] text-zinc-500 font-bold uppercase tracking-wider">Ratio</span>
+                            <span className="font-bold text-blue-400">{analyticsData.summary.bytesCacheRatio}%</span>
+                          </div>
+                        </div>
                       </div>
 
                       {analyticsData.history.length === 0 ? (
@@ -2945,7 +3001,7 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                               }
 
                               return (
-                                <svg viewBox={`0 0 ${chartW} ${chartH}`} className="w-full h-full overflow-visible font-mono text-[9px] fill-zinc-650">
+                                <svg viewBox={`0 0 ${chartW} ${chartH}`} className="w-full h-full overflow-visible font-mono text-[9px] fill-zinc-400">
                                   <defs>
                                     <linearGradient id="totalBytesGrad" x1="0" y1="0" x2="0" y2="1">
                                       <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.25"/>
