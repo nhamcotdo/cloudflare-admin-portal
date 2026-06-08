@@ -1107,7 +1107,13 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
     newRules[index] = newRules[targetIndex];
     newRules[targetIndex] = temp;
 
-    setLoading(true);
+    // Optimistic Update
+    if (phase === 'http_request_cache_settings') {
+      setCacheRules(newRules);
+    } else {
+      setSecurityRules(newRules);
+    }
+
     setError('');
     try {
       const res = await fetch(`/api/cf/zones/${zoneId}/rulesets`, {
@@ -1124,11 +1130,14 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to reorder rules');
       notifySuccess('Rule order updated');
-      fetchRulesets();
     } catch (err: any) {
       setError(err.message);
-    } finally {
-      setLoading(false);
+      // Revert on error
+      if (phase === 'http_request_cache_settings') {
+        setCacheRules(rules);
+      } else {
+        setSecurityRules(rules);
+      }
     }
   };
 
@@ -1151,7 +1160,9 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
     newRules[index] = newRules[targetIndex];
     newRules[targetIndex] = temp;
 
-    setRedirectRulesLoading(true);
+    // Optimistic Update
+    setRedirectRules(newRules);
+
     setRedirectError('');
     try {
       const res = await fetch(`/api/cf/zones/${zoneId}/redirects`, {
@@ -1167,11 +1178,10 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to reorder redirect rules');
       notifySuccess('Redirect rule order updated');
-      fetchRedirects();
     } catch (err: any) {
       setRedirectError(err.message);
-    } finally {
-      setRedirectRulesLoading(false);
+      // Revert on error
+      setRedirectRules(rules);
     }
   };
 
@@ -1202,7 +1212,15 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
 
     handleDragEnd();
 
-    setLoading(true);
+    // Optimistic Update
+    if (type === 'cache') {
+      setCacheRules(reordered);
+    } else if (type === 'security') {
+      setSecurityRules(reordered);
+    } else {
+      setRedirectRules(reordered);
+    }
+
     setError('');
     
     let url = `/api/cf/zones/${zoneId}/rulesets`;
@@ -1222,7 +1240,6 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
           ruleIds: reordered.map(r => r.id),
         },
       };
-      setRedirectRulesLoading(true);
     }
 
     try {
@@ -1234,21 +1251,19 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to reorder rules');
       notifySuccess('Rule order updated');
-      if (type === 'redirect') {
-        fetchRedirects();
-      } else {
-        fetchRulesets();
-      }
     } catch (err: any) {
       if (type === 'redirect') {
         setRedirectError(err.message);
       } else {
         setError(err.message);
       }
-    } finally {
-      setLoading(false);
-      if (type === 'redirect') {
-        setRedirectRulesLoading(false);
+      // Revert on error
+      if (type === 'cache') {
+        setCacheRules(rules);
+      } else if (type === 'security') {
+        setSecurityRules(rules);
+      } else {
+        setRedirectRules(rules);
       }
     }
   };
