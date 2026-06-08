@@ -131,6 +131,15 @@ export async function POST(
       updatedRules.length = 0;
       updatedRules.push(...newRules);
       
+    } else if (action === 'reorder') {
+      if (!ruleData || !Array.isArray(ruleData.ruleIds)) {
+        return NextResponse.json({ error: 'ruleData.ruleIds array is required for reorder' }, { status: 400 });
+      }
+      const reorderedRules = ruleData.ruleIds.map((id: string) => currentRules.find((r: any) => r.id === id)).filter(Boolean);
+      const missingRules = currentRules.filter((r: any) => !ruleData.ruleIds.includes(r.id));
+      updatedRules.length = 0;
+      updatedRules.push(...reorderedRules, ...missingRules);
+
     } else {
       return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
     }

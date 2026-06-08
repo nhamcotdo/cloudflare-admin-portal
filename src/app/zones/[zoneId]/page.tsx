@@ -27,7 +27,10 @@ import {
   Play,
   Zap,
   Copy,
-  Code
+  Code,
+  ArrowUp,
+  ArrowDown,
+  GripVertical
 } from 'lucide-react';
 import { validateRuleExpression } from '@/lib/ruleValidator';
 
@@ -213,6 +216,11 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
   const [ipAccessNotes, setIpAccessNotes] = useState('');
   const [ipAccessActionLoading, setIpAccessActionLoading] = useState(false);
   const [ipAccessError, setIpAccessError] = useState('');
+
+  // Drag and Drop States
+  const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
+  const [draggedType, setDraggedType] = useState<'cache' | 'security' | 'redirect' | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
   // Trigger brief success notification
   const notifySuccess = (msg: string) => {
@@ -883,6 +891,12 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       description: ruleDesc,
     };
 
+    if (rulePhase === 'http_request_firewall_custom' && ruleAction === 'skip') {
+      ruleData.action_parameters = {
+        ruleset: 'current',
+      };
+    }
+
     // Include Cache parameters if cache rule
     if (rulePhase === 'http_request_cache_settings') {
       ruleData.action_parameters = {
@@ -1067,6 +1081,182 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
     setNewStatusRange('');
     setNewStatusTtl('');
     setRuleModalOpen(true);
+  };
+
+  const handleRuleReorder = async (
+    phase: 'http_request_cache_settings' | 'http_request_firewall_custom',
+    ruleId: string,
+    direction: 'up' | 'down'
+  ) => {
+    if (!zone || !zone.permissions || !zone.permissions.includes('rules')) {
+      setError('Access denied: You do not have permission to manage rules.');
+      return;
+    }
+    const rules = phase === 'http_request_cache_settings' ? cacheRules : securityRules;
+    const index = rules.findIndex((r) => r.id === ruleId);
+    if (index === -1) return;
+
+    if (direction === 'up' && index === 0) return;
+    if (direction === 'down' && index === rules.length - 1) return;
+
+    const newRules = [...rules];
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    
+    // Swap
+    const temp = newRules[index];
+    newRules[index] = newRules[targetIndex];
+    newRules[targetIndex] = temp;
+
+    setLoading(true);
+    setError('');
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/rulesets`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phase,
+          action: 'reorder',
+          ruleData: {
+            ruleIds: newRules.map(r => r.id),
+          },
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to reorder rules');
+      notifySuccess('Rule order updated');
+      fetchRulesets();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRedirectReorder = async (
+    ruleId: string,
+    direction: 'up' | 'down'
+  ) => {
+    const rules = redirectRules;
+    const index = rules.findIndex((r) => r.id === ruleId);
+    if (index === -1) return;
+
+    if (direction === 'up' && index === 0) return;
+    if (direction === 'down' && index === rules.length - 1) return;
+
+    const newRules = [...rules];
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    
+    // Swap
+    const temp = newRules[index];
+    newRules[index] = newRules[targetIndex];
+    newRules[targetIndex] = temp;
+
+    setRedirectRulesLoading(true);
+    setRedirectError('');
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/redirects`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'reorder',
+          ruleData: {
+            ruleIds: newRules.map(r => r.id),
+          },
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to reorder redirect rules');
+      notifySuccess('Redirect rule order updated');
+      fetchRedirects();
+    } catch (err: any) {
+      setRedirectError(err.message);
+    } finally {
+      setRedirectRulesLoading(false);
+    }
+  };
+
+  const handleDragStart = (e: React.DragEvent, index: number, type: 'cache' | 'security' | 'redirect') => {
+    setDraggedIndex(index);
+    setDraggedType(type);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', index.toString());
+  };
+
+  const handleDragOver = (e: React.DragEvent, index: number, type: 'cache' | 'security' | 'redirect') => {
+    e.preventDefault();
+    if (draggedType !== type || draggedIndex === null || draggedIndex === index) return;
+    setDragOverIndex(index);
+  };
+
+  const handleDrop = async (e: React.DragEvent, index: number, type: 'cache' | 'security' | 'redirect') => {
+    e.preventDefault();
+    if (draggedType !== type || draggedIndex === null || draggedIndex === index) {
+      handleDragEnd();
+      return;
+    }
+
+    const rules = type === 'cache' ? cacheRules : type === 'security' ? securityRules : redirectRules;
+    const reordered = [...rules];
+    const [draggedItem] = reordered.splice(draggedIndex, 1);
+    reordered.splice(index, 0, draggedItem);
+
+    handleDragEnd();
+
+    setLoading(true);
+    setError('');
+    
+    let url = `/api/cf/zones/${zoneId}/rulesets`;
+    let bodyData: any = {
+      phase: type === 'cache' ? 'http_request_cache_settings' : 'http_request_firewall_custom',
+      action: 'reorder',
+      ruleData: {
+        ruleIds: reordered.map(r => r.id),
+      },
+    };
+
+    if (type === 'redirect') {
+      url = `/api/cf/zones/${zoneId}/redirects`;
+      bodyData = {
+        action: 'reorder',
+        ruleData: {
+          ruleIds: reordered.map(r => r.id),
+        },
+      };
+      setRedirectRulesLoading(true);
+    }
+
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bodyData),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to reorder rules');
+      notifySuccess('Rule order updated');
+      if (type === 'redirect') {
+        fetchRedirects();
+      } else {
+        fetchRulesets();
+      }
+    } catch (err: any) {
+      if (type === 'redirect') {
+        setRedirectError(err.message);
+      } else {
+        setError(err.message);
+      }
+    } finally {
+      setLoading(false);
+      if (type === 'redirect') {
+        setRedirectRulesLoading(false);
+      }
+    }
+  };
+
+  const handleDragEnd = () => {
+    setDraggedIndex(null);
+    setDraggedType(null);
+    setDragOverIndex(null);
   };
 
   // Clone Rule to Multiple Domains Helpers
@@ -1315,7 +1505,8 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
   );
 
   return (
-    <div className="max-w-6xl mx-auto flex flex-col gap-6 animate-fade-in relative pb-12">
+    <>
+      <div className="max-w-6xl mx-auto flex flex-col gap-6 animate-fade-in relative pb-12">
       {/* Success Notification Banner */}
       {successMsg && (
         <div className="fixed top-4 right-4 z-50 flex items-center gap-2.5 bg-emerald-500 text-white px-4 py-3 rounded-xl shadow-2xl animate-bounce">
@@ -1890,13 +2081,27 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                     cacheRules.map((rule, idx) => (
                       <div 
                         key={rule.id || idx}
-                        className={`p-4 rounded-xl border flex flex-col gap-2.5 ${
+                        draggable={true}
+                        onDragStart={(e) => handleDragStart(e, idx, 'cache')}
+                        onDragOver={(e) => handleDragOver(e, idx, 'cache')}
+                        onDrop={(e) => handleDrop(e, idx, 'cache')}
+                        onDragEnd={handleDragEnd}
+                        onDragLeave={() => setDragOverIndex(null)}
+                        className={`p-4 rounded-xl border flex flex-col gap-2.5 transition-all ${
                           rule.enabled 
                             ? 'bg-zinc-950/40 border-zinc-850' 
                             : 'bg-zinc-950/20 border-zinc-900 opacity-60'
+                        } ${
+                          draggedIndex === idx && draggedType === 'cache' ? 'opacity-20 border-dashed border-zinc-800 bg-zinc-950/10' : ''
+                        } ${
+                          dragOverIndex === idx && draggedType === 'cache' ? 'ring-2 ring-orange-500/50 scale-[1.01]' : ''
                         }`}
                       >
                         <div className="flex items-start gap-3">
+                          {/* Drag handle */}
+                          <div className="pt-1 shrink-0 cursor-grab text-zinc-650 hover:text-zinc-400 active:cursor-grabbing transition-colors">
+                            <GripVertical className="w-4 h-4" />
+                          </div>
                           {/* Checkbox */}
                           <div className="pt-1 shrink-0">
                             <input 
@@ -1926,6 +2131,22 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                               </div>
                               
                               <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  onClick={() => handleRuleReorder('http_request_cache_settings', rule.id, 'up')}
+                                  disabled={idx === 0}
+                                  className="p-1.5 text-zinc-500 hover:text-zinc-300 disabled:opacity-30 disabled:hover:text-zinc-500 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
+                                  title="Move up"
+                                >
+                                  <ArrowUp className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  onClick={() => handleRuleReorder('http_request_cache_settings', rule.id, 'down')}
+                                  disabled={idx === cacheRules.length - 1}
+                                  className="p-1.5 text-zinc-500 hover:text-zinc-300 disabled:opacity-30 disabled:hover:text-zinc-500 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
+                                  title="Move down"
+                                >
+                                  <ArrowDown className="w-3.5 h-3.5" />
+                                </button>
                                 <button
                                   onClick={() => openCloneModal('http_request_cache_settings', rule)}
                                   className="p-1.5 text-zinc-500 hover:text-zinc-300 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
@@ -2067,13 +2288,27 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                     securityRules.map((rule, idx) => (
                       <div 
                         key={rule.id || idx}
-                        className={`p-4 rounded-xl border flex flex-col gap-2.5 ${
+                        draggable={true}
+                        onDragStart={(e) => handleDragStart(e, idx, 'security')}
+                        onDragOver={(e) => handleDragOver(e, idx, 'security')}
+                        onDrop={(e) => handleDrop(e, idx, 'security')}
+                        onDragEnd={handleDragEnd}
+                        onDragLeave={() => setDragOverIndex(null)}
+                        className={`p-4 rounded-xl border flex flex-col gap-2.5 transition-all ${
                           rule.enabled 
                             ? 'bg-zinc-950/40 border-zinc-850' 
                             : 'bg-zinc-950/20 border-zinc-900 opacity-60'
+                        } ${
+                          draggedIndex === idx && draggedType === 'security' ? 'opacity-20 border-dashed border-zinc-800 bg-zinc-950/10' : ''
+                        } ${
+                          dragOverIndex === idx && draggedType === 'security' ? 'ring-2 ring-orange-500/50 scale-[1.01]' : ''
                         }`}
                       >
                         <div className="flex items-start gap-3">
+                          {/* Drag handle */}
+                          <div className="pt-1 shrink-0 cursor-grab text-zinc-650 hover:text-zinc-400 active:cursor-grabbing transition-colors">
+                            <GripVertical className="w-4 h-4" />
+                          </div>
                           {/* Checkbox */}
                           <div className="pt-1 shrink-0">
                             <input 
@@ -2103,6 +2338,22 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                               </div>
                               
                               <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  onClick={() => handleRuleReorder('http_request_firewall_custom', rule.id, 'up')}
+                                  disabled={idx === 0}
+                                  className="p-1.5 text-zinc-500 hover:text-zinc-300 disabled:opacity-30 disabled:hover:text-zinc-500 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
+                                  title="Move up"
+                                >
+                                  <ArrowUp className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  onClick={() => handleRuleReorder('http_request_firewall_custom', rule.id, 'down')}
+                                  disabled={idx === securityRules.length - 1}
+                                  className="p-1.5 text-zinc-500 hover:text-zinc-300 disabled:opacity-30 disabled:hover:text-zinc-500 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
+                                  title="Move down"
+                                >
+                                  <ArrowDown className="w-3.5 h-3.5" />
+                                </button>
                                 <button
                                   onClick={() => openCloneModal('http_request_firewall_custom', rule)}
                                   className="p-1.5 text-zinc-500 hover:text-zinc-300 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
@@ -2225,13 +2476,27 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                       redirectRules.map((rule, idx) => (
                         <div 
                           key={rule.id || idx}
-                          className={`p-4 rounded-xl border flex flex-col gap-2.5 ${
+                          draggable={true}
+                          onDragStart={(e) => handleDragStart(e, idx, 'redirect')}
+                          onDragOver={(e) => handleDragOver(e, idx, 'redirect')}
+                          onDrop={(e) => handleDrop(e, idx, 'redirect')}
+                          onDragEnd={handleDragEnd}
+                          onDragLeave={() => setDragOverIndex(null)}
+                          className={`p-4 rounded-xl border flex flex-col gap-2.5 transition-all ${
                             rule.enabled 
                               ? 'bg-zinc-950/40 border-zinc-850' 
                               : 'bg-zinc-950/20 border-zinc-900 opacity-60'
+                          } ${
+                            draggedIndex === idx && draggedType === 'redirect' ? 'opacity-20 border-dashed border-zinc-800 bg-zinc-950/10' : ''
+                          } ${
+                            dragOverIndex === idx && draggedType === 'redirect' ? 'ring-2 ring-orange-500/50 scale-[1.01]' : ''
                           }`}
                         >
                           <div className="flex items-start gap-3">
+                            {/* Drag handle */}
+                            <div className="pt-1 shrink-0 cursor-grab text-zinc-650 hover:text-zinc-400 active:cursor-grabbing transition-colors">
+                              <GripVertical className="w-4 h-4" />
+                            </div>
                             <div className="pt-1 shrink-0">
                               <input 
                                 type="checkbox"
@@ -2262,6 +2527,22 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                                 </div>
                                 
                                 <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    onClick={() => handleRedirectReorder(rule.id, 'up')}
+                                    disabled={idx === 0}
+                                    className="p-1.5 text-zinc-500 hover:text-zinc-300 disabled:opacity-30 disabled:hover:text-zinc-500 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
+                                    title="Move up"
+                                  >
+                                    <ArrowUp className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    onClick={() => handleRedirectReorder(rule.id, 'down')}
+                                    disabled={idx === redirectRules.length - 1}
+                                    className="p-1.5 text-zinc-500 hover:text-zinc-300 disabled:opacity-30 disabled:hover:text-zinc-500 rounded hover:bg-zinc-900 transition-colors cursor-pointer"
+                                    title="Move down"
+                                  >
+                                    <ArrowDown className="w-3.5 h-3.5" />
+                                  </button>
                                   <button
                                     onClick={() => {
                                       setEditingRedirect(rule);
@@ -3171,8 +3452,9 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
           )}
         </div>
       )}
+    </div>
 
-      {/* DNS ADD/EDIT MODAL */}
+    {/* DNS ADD/EDIT MODAL */}
       {dnsModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-lg p-6 relative shadow-2xl animate-fade-in flex flex-col gap-5">
@@ -3370,6 +3652,7 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                       <option value="js_challenge">JS Challenge</option>
                       <option value="allow">Allow</option>
                       <option value="log">Log</option>
+                      <option value="skip">Bypass / Skip (Skip remaining rules)</option>
                     </select>
                   </div>
                 )}
@@ -4236,6 +4519,6 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }
