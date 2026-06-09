@@ -220,7 +220,6 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
   // Drag and Drop States
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const [draggedType, setDraggedType] = useState<'cache' | 'security' | 'redirect' | null>(null);
-  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
   // Trigger brief success notification
   const notifySuccess = (msg: string) => {
@@ -1130,6 +1129,13 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to reorder rules');
       notifySuccess('Rule order updated');
+
+      // Update state with Cloudflare ruleset containing the newly assigned IDs
+      if (phase === 'http_request_cache_settings') {
+        setCacheRules(data.result?.rules || []);
+      } else {
+        setSecurityRules(data.result?.rules || []);
+      }
     } catch (err: any) {
       setError(err.message);
       // Revert on error
@@ -1178,6 +1184,7 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to reorder redirect rules');
       notifySuccess('Redirect rule order updated');
+      setRedirectRules(data.result?.rules || []);
     } catch (err: any) {
       setRedirectError(err.message);
       // Revert on error
@@ -1194,8 +1201,6 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
 
   const handleDragOver = (e: React.DragEvent, index: number, type: 'cache' | 'security' | 'redirect') => {
     e.preventDefault();
-    if (draggedType !== type || draggedIndex === null || draggedIndex === index) return;
-    setDragOverIndex(index);
   };
 
   const handleDrop = async (e: React.DragEvent, index: number, type: 'cache' | 'security' | 'redirect') => {
@@ -1251,6 +1256,15 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to reorder rules');
       notifySuccess('Rule order updated');
+
+      // Update state with Cloudflare ruleset containing the newly assigned IDs
+      if (type === 'cache') {
+        setCacheRules(data.result?.rules || []);
+      } else if (type === 'security') {
+        setSecurityRules(data.result?.rules || []);
+      } else {
+        setRedirectRules(data.result?.rules || []);
+      }
     } catch (err: any) {
       if (type === 'redirect') {
         setRedirectError(err.message);
@@ -1271,7 +1285,6 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
   const handleDragEnd = () => {
     setDraggedIndex(null);
     setDraggedType(null);
-    setDragOverIndex(null);
   };
 
   // Clone Rule to Multiple Domains Helpers
@@ -2099,17 +2112,25 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                         draggable={true}
                         onDragStart={(e) => handleDragStart(e, idx, 'cache')}
                         onDragOver={(e) => handleDragOver(e, idx, 'cache')}
-                        onDrop={(e) => handleDrop(e, idx, 'cache')}
+                        onDragEnter={(e) => {
+                          if (draggedType === 'cache') {
+                            e.currentTarget.classList.add('ring-2', 'ring-orange-500/50', 'scale-[1.01]');
+                          }
+                        }}
+                        onDragLeave={(e) => {
+                          e.currentTarget.classList.remove('ring-2', 'ring-orange-500/50', 'scale-[1.01]');
+                        }}
+                        onDrop={(e) => {
+                          e.currentTarget.classList.remove('ring-2', 'ring-orange-500/50', 'scale-[1.01]');
+                          handleDrop(e, idx, 'cache');
+                        }}
                         onDragEnd={handleDragEnd}
-                        onDragLeave={() => setDragOverIndex(null)}
                         className={`p-4 rounded-xl border flex flex-col gap-2.5 transition-all ${
                           rule.enabled 
                             ? 'bg-zinc-950/40 border-zinc-850' 
                             : 'bg-zinc-950/20 border-zinc-900 opacity-60'
                         } ${
                           draggedIndex === idx && draggedType === 'cache' ? 'opacity-20 border-dashed border-zinc-800 bg-zinc-950/10' : ''
-                        } ${
-                          dragOverIndex === idx && draggedType === 'cache' ? 'ring-2 ring-orange-500/50 scale-[1.01]' : ''
                         }`}
                       >
                         <div className="flex items-start gap-3">
@@ -2306,17 +2327,25 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                         draggable={true}
                         onDragStart={(e) => handleDragStart(e, idx, 'security')}
                         onDragOver={(e) => handleDragOver(e, idx, 'security')}
-                        onDrop={(e) => handleDrop(e, idx, 'security')}
+                        onDragEnter={(e) => {
+                          if (draggedType === 'security') {
+                            e.currentTarget.classList.add('ring-2', 'ring-orange-500/50', 'scale-[1.01]');
+                          }
+                        }}
+                        onDragLeave={(e) => {
+                          e.currentTarget.classList.remove('ring-2', 'ring-orange-500/50', 'scale-[1.01]');
+                        }}
+                        onDrop={(e) => {
+                          e.currentTarget.classList.remove('ring-2', 'ring-orange-500/50', 'scale-[1.01]');
+                          handleDrop(e, idx, 'security');
+                        }}
                         onDragEnd={handleDragEnd}
-                        onDragLeave={() => setDragOverIndex(null)}
                         className={`p-4 rounded-xl border flex flex-col gap-2.5 transition-all ${
                           rule.enabled 
                             ? 'bg-zinc-950/40 border-zinc-850' 
                             : 'bg-zinc-950/20 border-zinc-900 opacity-60'
                         } ${
                           draggedIndex === idx && draggedType === 'security' ? 'opacity-20 border-dashed border-zinc-800 bg-zinc-950/10' : ''
-                        } ${
-                          dragOverIndex === idx && draggedType === 'security' ? 'ring-2 ring-orange-500/50 scale-[1.01]' : ''
                         }`}
                       >
                         <div className="flex items-start gap-3">
@@ -2494,17 +2523,25 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                           draggable={true}
                           onDragStart={(e) => handleDragStart(e, idx, 'redirect')}
                           onDragOver={(e) => handleDragOver(e, idx, 'redirect')}
-                          onDrop={(e) => handleDrop(e, idx, 'redirect')}
+                          onDragEnter={(e) => {
+                            if (draggedType === 'redirect') {
+                              e.currentTarget.classList.add('ring-2', 'ring-orange-500/50', 'scale-[1.01]');
+                            }
+                          }}
+                          onDragLeave={(e) => {
+                            e.currentTarget.classList.remove('ring-2', 'ring-orange-500/50', 'scale-[1.01]');
+                          }}
+                          onDrop={(e) => {
+                            e.currentTarget.classList.remove('ring-2', 'ring-orange-500/50', 'scale-[1.01]');
+                            handleDrop(e, idx, 'redirect');
+                          }}
                           onDragEnd={handleDragEnd}
-                          onDragLeave={() => setDragOverIndex(null)}
                           className={`p-4 rounded-xl border flex flex-col gap-2.5 transition-all ${
                             rule.enabled 
                               ? 'bg-zinc-950/40 border-zinc-850' 
                               : 'bg-zinc-950/20 border-zinc-900 opacity-60'
                           } ${
                             draggedIndex === idx && draggedType === 'redirect' ? 'opacity-20 border-dashed border-zinc-800 bg-zinc-950/10' : ''
-                          } ${
-                            dragOverIndex === idx && draggedType === 'redirect' ? 'ring-2 ring-orange-500/50 scale-[1.01]' : ''
                           }`}
                         >
                           <div className="flex items-start gap-3">
