@@ -24,6 +24,9 @@ export async function GET(
 
     return NextResponse.json(rules);
   } catch (error: any) {
+    if (error.status === 403 || error.message?.includes('authorized') || error.message?.includes('10000')) {
+      return NextResponse.json([], { status: 200 });
+    }
     console.error('Error fetching firewall access rules:', error);
     return NextResponse.json(
       { error: error.message || 'Failed to fetch access rules' },

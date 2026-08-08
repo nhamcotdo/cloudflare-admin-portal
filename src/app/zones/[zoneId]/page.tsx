@@ -96,6 +96,37 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
     h1: boolean;
     d1: boolean;
   }>({ m1: true, h1: true, d1: true });
+
+  // Traffic Filters
+  const [trafficFilters, setTrafficFilters] = useState<Array<{
+    id: string;
+    field: string;
+    operator: string;
+    value: string;
+  }>>([]);
+  const [addFilterModalOpen, setAddFilterModalOpen] = useState(false);
+  const [draftField, setDraftField] = useState<string>('clientIP');
+  const [draftOperator, setDraftOperator] = useState<string>('equals');
+  const [draftValue, setDraftValue] = useState<string>('');
+
+  const FILTER_FIELD_OPTIONS = [
+    { id: 'clientIP', label: 'Source IP / Client IP' },
+    { id: 'ipVersion', label: 'IP version' },
+    { id: 'host', label: 'Host' },
+    { id: 'path', label: 'Query path / URL' },
+    { id: 'country', label: 'Country / Location' },
+    { id: 'statusCode', label: 'Status code' },
+    { id: 'method', label: 'HTTP Method' },
+    { id: 'protocol', label: 'Protocol' },
+    { id: 'userAgent', label: 'User Agent' },
+  ];
+
+  const FILTER_OPERATOR_OPTIONS = [
+    { id: 'equals', label: 'equals' },
+    { id: 'does_not_equal', label: 'does not equal' },
+    { id: 'in', label: 'in' },
+    { id: 'starts_with', label: 'starts with' },
+  ];
   const [error, setError] = useState('');
   
   // Data states
@@ -340,11 +371,12 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
   };
 
   // Fetch Analytics Data
-  const fetchAnalytics = useCallback(async (selectedRange = timeRange) => {
+  const fetchAnalytics = useCallback(async (selectedRange = timeRange, filters = trafficFilters) => {
     setAnalyticsLoading(true);
     setAnalyticsError('');
     try {
-      const res = await fetch(`/api/cf/zones/${zoneId}/analytics?timeRange=${selectedRange}`);
+      const encodedFilters = encodeURIComponent(JSON.stringify(filters));
+      const res = await fetch(`/api/cf/zones/${zoneId}/analytics?timeRange=${selectedRange}&filters=${encodedFilters}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to fetch analytics');
       setAnalyticsData(data);
@@ -360,7 +392,47 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
     } finally {
       setAnalyticsLoading(false);
     }
-  }, [zoneId, timeRange]);
+  }, [zoneId, timeRange, trafficFilters]);
+
+  // Traffic Filter Handlers
+  const handleAddFilterSubmit = () => {
+    let val = draftValue;
+    if (draftField === 'ipVersion' && !val) val = '4';
+    if (draftField === 'method' && !val) val = 'GET';
+    if (draftField === 'protocol' && !val) val = 'HTTP/2';
+
+    if (!val.trim()) return;
+
+    const newFilter = {
+      id: Math.random().toString(36).substring(2, 9),
+      field: draftField,
+      operator: draftOperator,
+      value: val.trim(),
+    };
+
+    setTrafficFilters(prev => [...prev, newFilter]);
+    setAddFilterModalOpen(false);
+    setDraftValue('');
+  };
+
+  const handleRemoveFilter = (id: string) => {
+    setTrafficFilters(prev => prev.filter(f => f.id !== id));
+  };
+
+  const handleClearAllFilters = () => {
+    setTrafficFilters([]);
+  };
+
+  const handleQuickFilter = (field: string, value: string) => {
+    if (trafficFilters.some(f => f.field === field && f.value === value)) return;
+    const newFilter = {
+      id: Math.random().toString(36).substring(2, 9),
+      field,
+      operator: 'equals',
+      value,
+    };
+    setTrafficFilters(prev => [...prev, newFilter]);
+  };
 
   // Fetch SSL/TLS & Speed Settings
   const fetchSettings = useCallback(async () => {
@@ -696,13 +768,13 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
     loadAllData();
   }, [loadAllData]);
 
-  // Load analytics when the analytics tab is active or timeRange changes
+  // Load analytics when the analytics tab is active or timeRange / trafficFilters changes
   useEffect(() => {
     if (activeTab === 'analytics') {
-      fetchAnalytics(timeRange);
+      fetchAnalytics(timeRange, trafficFilters);
       fetchSecurityLevel();
     }
-  }, [activeTab, timeRange, fetchAnalytics, fetchSecurityLevel]);
+  }, [activeTab, timeRange, trafficFilters, fetchAnalytics, fetchSecurityLevel]);
 
   // Toggle Development Mode
   const handleToggleDevMode = async () => {
@@ -3134,6 +3206,198 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                 </div>
               </div>
 
+              {/* Traffic Filter Bar & Add Filter Popover */}
+              <div className="flex flex-col gap-3 bg-zinc-900/60 p-4 border border-zinc-850 rounded-2xl relative">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={() => setAddFilterModalOpen(!addFilterModalOpen)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold shadow-md shadow-blue-500/10 transition-all cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add filter</span>
+                    </button>
+
+                    {trafficFilters.length > 0 && (
+                      <button
+                        onClick={handleClearAllFilters}
+                        className="text-xs text-zinc-500 hover:text-zinc-300 font-medium transition-colors cursor-pointer"
+                      >
+                        Clear all
+                      </button>
+                    )}
+                  </div>
+
+                  <span className="text-[11px] text-zinc-500 font-mono">
+                    {trafficFilters.length > 0
+                      ? `${trafficFilters.length} active filter${trafficFilters.length > 1 ? 's' : ''}`
+                      : 'No traffic filters applied'}
+                  </span>
+                </div>
+
+                {/* Filter Pills Tag Bar */}
+                {trafficFilters.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-zinc-850/60">
+                    {trafficFilters.map((filter) => {
+                      const fieldLabel =
+                        FILTER_FIELD_OPTIONS.find((f) => f.id === filter.field)?.label || filter.field;
+                      const opLabel =
+                        FILTER_OPERATOR_OPTIONS.find((op) => op.id === filter.operator)?.label || filter.operator;
+
+                      return (
+                        <div
+                          key={filter.id}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-zinc-950 border border-zinc-800 rounded-lg text-xs shadow-sm transition-all hover:border-zinc-700"
+                        >
+                          <span className="font-semibold text-blue-400">{fieldLabel}</span>
+                          <span className="text-zinc-400 text-[11px]">{opLabel}</span>
+                          <span className="font-mono text-zinc-200 bg-zinc-900 px-1.5 py-0.5 rounded border border-zinc-800 text-[11px]">
+                            {filter.value}
+                          </span>
+                          <button
+                            onClick={() => handleRemoveFilter(filter.id)}
+                            className="ml-1 text-zinc-500 hover:text-rose-400 p-0.5 rounded-full transition-colors cursor-pointer"
+                            title="Remove filter"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Add Filter Popover Card */}
+                {addFilterModalOpen && (
+                  <div className="mt-2 bg-zinc-950 border border-zinc-800 rounded-xl p-4 shadow-2xl flex flex-col gap-3 max-w-xl animate-in fade-in zoom-in-95 duration-150 relative z-20">
+                    <div className="flex justify-between items-center pb-2 border-b border-zinc-850">
+                      <span className="text-xs font-bold text-zinc-200">New filter</span>
+                      <button
+                        onClick={() => {
+                          setAddFilterModalOpen(false);
+                          setDraftValue('');
+                        }}
+                        className="text-zinc-500 hover:text-zinc-300 p-0.5 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                      {/* Field Selector */}
+                      <select
+                        value={draftField}
+                        onChange={(e) => {
+                          setDraftField(e.target.value);
+                          setDraftValue('');
+                        }}
+                        className="bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-blue-500 font-medium cursor-pointer"
+                      >
+                        {FILTER_FIELD_OPTIONS.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.label}
+                          </option>
+                        ))}
+                      </select>
+
+                      {/* Operator Selector */}
+                      <select
+                        value={draftOperator}
+                        onChange={(e) => setDraftOperator(e.target.value)}
+                        className="bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-blue-500 font-medium cursor-pointer"
+                      >
+                        {FILTER_OPERATOR_OPTIONS.filter((op) =>
+                          draftField !== 'path' ? op.id !== 'starts_with' : true
+                        ).map((op) => (
+                          <option key={op.id} value={op.id}>
+                            {op.label}
+                          </option>
+                        ))}
+                      </select>
+
+                      {/* Value Input */}
+                      {draftField === 'ipVersion' ? (
+                        <select
+                          value={draftValue || '4'}
+                          onChange={(e) => setDraftValue(e.target.value)}
+                          className="bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-blue-500 font-medium flex-1 min-w-[140px] cursor-pointer"
+                        >
+                          <option value="4">IPv4</option>
+                          <option value="6">IPv6</option>
+                        </select>
+                      ) : draftField === 'method' ? (
+                        <select
+                          value={draftValue || 'GET'}
+                          onChange={(e) => setDraftValue(e.target.value)}
+                          className="bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-blue-500 font-medium flex-1 min-w-[140px] cursor-pointer"
+                        >
+                          <option value="GET">GET</option>
+                          <option value="POST">POST</option>
+                          <option value="PUT">PUT</option>
+                          <option value="DELETE">DELETE</option>
+                          <option value="HEAD">HEAD</option>
+                          <option value="OPTIONS">OPTIONS</option>
+                          <option value="PATCH">PATCH</option>
+                        </select>
+                      ) : draftField === 'protocol' ? (
+                        <select
+                          value={draftValue || 'HTTP/2'}
+                          onChange={(e) => setDraftValue(e.target.value)}
+                          className="bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-blue-500 font-medium flex-1 min-w-[140px] cursor-pointer"
+                        >
+                          <option value="HTTP/1.1">HTTP/1.1</option>
+                          <option value="HTTP/2">HTTP/2</option>
+                          <option value="HTTP/3">HTTP/3</option>
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          placeholder={
+                            draftField === 'clientIP'
+                              ? 'e.g. 192.168.1.1'
+                              : draftField === 'host'
+                              ? 'e.g. example.com'
+                              : draftField === 'path'
+                              ? 'e.g. /api/users'
+                              : draftField === 'country'
+                              ? 'e.g. US, VN'
+                              : draftField === 'statusCode'
+                              ? 'e.g. 200, 404, 500'
+                              : 'Enter filter value...'
+                          }
+                          value={draftValue}
+                          onChange={(e) => setDraftValue(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleAddFilterSubmit();
+                          }}
+                          className="bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-blue-500 font-medium flex-1 min-w-[140px]"
+                        />
+                      )}
+                    </div>
+
+                    <div className="flex justify-end items-center gap-2 pt-2 border-t border-zinc-850">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddFilterModalOpen(false);
+                          setDraftValue('');
+                        }}
+                        className="px-3.5 py-1.5 bg-zinc-800 hover:bg-zinc-750 text-zinc-300 rounded-lg text-xs font-semibold transition-all cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleAddFilterSubmit}
+                        className="px-4 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold shadow-sm transition-all cursor-pointer"
+                      >
+                        Apply
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {/* Analytics Dashboard Content */}
               {analyticsLoading ? (
                 <div className="py-32 flex flex-col items-center justify-center gap-3 text-zinc-500 bg-zinc-900/10 border border-zinc-850 rounded-2xl">
@@ -3494,6 +3758,165 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                             <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-blue-500 shrink-0"/>Total Bandwidth</span>
                             <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0"/>Cached Bandwidth</span>
                           </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Top Traffic Breakdowns Grid */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-2">
+                    {/* Top Source IPs Card */}
+                    <div className="bg-zinc-900/40 border border-zinc-850 p-5 rounded-2xl flex flex-col gap-4">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <Server className="w-4 h-4 text-blue-400" />
+                          <h4 className="font-bold text-xs text-zinc-300 uppercase tracking-wider">Top Source IPs</h4>
+                        </div>
+                        <span className="text-[10px] text-zinc-500 font-mono">Requests</span>
+                      </div>
+
+                      {analyticsData.topBreakdowns?.clientIPs?.length > 0 ? (
+                        <div className="flex flex-col gap-2.5">
+                          {(() => {
+                            const maxReqs = Math.max(...analyticsData.topBreakdowns.clientIPs.map((i: any) => i.requests), 1);
+                            return analyticsData.topBreakdowns.clientIPs.map((item: any, idx: number) => {
+                              const pct = Math.min(100, Math.round((item.requests / maxReqs) * 100));
+                              const isFiltered = trafficFilters.some(f => f.field === 'clientIP' && f.value === item.name);
+                              return (
+                                <div key={idx} className="flex flex-col gap-1 text-xs">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-mono text-zinc-200 truncate" title={item.name}>{item.name}</span>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <span className="font-mono text-zinc-400 text-[11px]">{item.requests.toLocaleString()}</span>
+                                      <button
+                                        onClick={() => handleQuickFilter('clientIP', item.name)}
+                                        disabled={isFiltered}
+                                        className={`px-1.5 py-0.5 rounded text-[9px] font-semibold border transition-all cursor-pointer ${
+                                          isFiltered
+                                            ? 'bg-blue-500/10 text-blue-400 border-blue-500/30'
+                                            : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-blue-400 hover:border-blue-500/50'
+                                        }`}
+                                        title={isFiltered ? 'Filter active' : 'Filter by this IP'}
+                                      >
+                                        {isFiltered ? 'Filtered' : '+ Filter'}
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <div className="w-full h-1.5 bg-zinc-950 rounded-full overflow-hidden border border-zinc-850">
+                                    <div className="h-full bg-blue-500/80 rounded-full transition-all duration-300" style={{ width: `${pct}%` }} />
+                                  </div>
+                                </div>
+                              );
+                            });
+                          })()}
+                        </div>
+                      ) : (
+                        <div className="py-8 flex items-center justify-center text-xs text-zinc-600 border border-dashed border-zinc-850 rounded-xl">
+                          No IP breakdown data available
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Top Request Paths Card */}
+                    <div className="bg-zinc-900/40 border border-zinc-850 p-5 rounded-2xl flex flex-col gap-4">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <Code className="w-4 h-4 text-emerald-400" />
+                          <h4 className="font-bold text-xs text-zinc-300 uppercase tracking-wider">Top Request Paths</h4>
+                        </div>
+                        <span className="text-[10px] text-zinc-500 font-mono">Requests</span>
+                      </div>
+
+                      {analyticsData.topBreakdowns?.paths?.length > 0 ? (
+                        <div className="flex flex-col gap-2.5">
+                          {(() => {
+                            const maxReqs = Math.max(...analyticsData.topBreakdowns.paths.map((i: any) => i.requests), 1);
+                            return analyticsData.topBreakdowns.paths.map((item: any, idx: number) => {
+                              const pct = Math.min(100, Math.round((item.requests / maxReqs) * 100));
+                              const isFiltered = trafficFilters.some(f => f.field === 'path' && f.value === item.name);
+                              return (
+                                <div key={idx} className="flex flex-col gap-1 text-xs">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-mono text-zinc-200 truncate max-w-[170px]" title={item.name}>{item.name}</span>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <span className="font-mono text-zinc-400 text-[11px]">{item.requests.toLocaleString()}</span>
+                                      <button
+                                        onClick={() => handleQuickFilter('path', item.name)}
+                                        disabled={isFiltered}
+                                        className={`px-1.5 py-0.5 rounded text-[9px] font-semibold border transition-all cursor-pointer ${
+                                          isFiltered
+                                            ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                                            : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-emerald-400 hover:border-emerald-500/50'
+                                        }`}
+                                        title={isFiltered ? 'Filter active' : 'Filter by this path'}
+                                      >
+                                        {isFiltered ? 'Filtered' : '+ Filter'}
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <div className="w-full h-1.5 bg-zinc-950 rounded-full overflow-hidden border border-zinc-850">
+                                    <div className="h-full bg-emerald-500/80 rounded-full transition-all duration-300" style={{ width: `${pct}%` }} />
+                                  </div>
+                                </div>
+                              );
+                            });
+                          })()}
+                        </div>
+                      ) : (
+                        <div className="py-8 flex items-center justify-center text-xs text-zinc-600 border border-dashed border-zinc-850 rounded-xl">
+                          No path breakdown data available
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Top Countries Card */}
+                    <div className="bg-zinc-900/40 border border-zinc-850 p-5 rounded-2xl flex flex-col gap-4">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <Globe className="w-4 h-4 text-orange-400" />
+                          <h4 className="font-bold text-xs text-zinc-300 uppercase tracking-wider">Top Countries</h4>
+                        </div>
+                        <span className="text-[10px] text-zinc-500 font-mono">Requests</span>
+                      </div>
+
+                      {analyticsData.topBreakdowns?.countries?.length > 0 ? (
+                        <div className="flex flex-col gap-2.5">
+                          {(() => {
+                            const maxReqs = Math.max(...analyticsData.topBreakdowns.countries.map((i: any) => i.requests), 1);
+                            return analyticsData.topBreakdowns.countries.map((item: any, idx: number) => {
+                              const pct = Math.min(100, Math.round((item.requests / maxReqs) * 100));
+                              const isFiltered = trafficFilters.some(f => f.field === 'country' && f.value === item.name);
+                              return (
+                                <div key={idx} className="flex flex-col gap-1 text-xs">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-semibold text-zinc-200 uppercase tracking-wide">{item.name}</span>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <span className="font-mono text-zinc-400 text-[11px]">{item.requests.toLocaleString()}</span>
+                                      <button
+                                        onClick={() => handleQuickFilter('country', item.name)}
+                                        disabled={isFiltered}
+                                        className={`px-1.5 py-0.5 rounded text-[9px] font-semibold border transition-all cursor-pointer ${
+                                          isFiltered
+                                            ? 'bg-orange-500/10 text-orange-400 border-orange-500/30'
+                                            : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-orange-400 hover:border-orange-500/50'
+                                        }`}
+                                        title={isFiltered ? 'Filter active' : 'Filter by this country'}
+                                      >
+                                        {isFiltered ? 'Filtered' : '+ Filter'}
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <div className="w-full h-1.5 bg-zinc-950 rounded-full overflow-hidden border border-zinc-850">
+                                    <div className="h-full bg-orange-500/80 rounded-full transition-all duration-300" style={{ width: `${pct}%` }} />
+                                  </div>
+                                </div>
+                              );
+                            });
+                          })()}
+                        </div>
+                      ) : (
+                        <div className="py-8 flex items-center justify-center text-xs text-zinc-600 border border-dashed border-zinc-850 rounded-xl">
+                          No country breakdown data available
                         </div>
                       )}
                     </div>

@@ -39,7 +39,7 @@ export async function POST(request: Request) {
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'strict',
       path: '/',
-      maxAge: 900, // 15 minutes (900 seconds)
+      maxAge: 7 * 24 * 60 * 60, // 7 days (604,800 seconds)
     });
     
     return NextResponse.json({

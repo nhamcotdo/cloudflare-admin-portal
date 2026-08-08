@@ -18,8 +18,8 @@ export function verifyPassword(password: string, storedHash: string): boolean {
 }
 
 // 2. Signed Session Tokens (HMAC-SHA256)
-// TTL: 15 minutes (900,000 milliseconds)
-const SESSION_TTL = 15 * 60 * 1000;
+// TTL: 7 days (7 * 24 * 60 * 60 * 1000 milliseconds)
+const SESSION_TTL = 7 * 24 * 60 * 60 * 1000;
 
 export function createSessionToken(userId: string, username: string): string {
   const expiresAt = Date.now() + SESSION_TTL;

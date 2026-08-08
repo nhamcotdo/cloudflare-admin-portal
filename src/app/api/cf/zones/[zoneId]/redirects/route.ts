@@ -33,6 +33,12 @@ export async function GET(
       redirectRuleset,
     });
   } catch (error: any) {
+    if (error.status === 403 || error.message?.includes('authorized') || error.message?.includes('10000')) {
+      return NextResponse.json(
+        { redirectRuleset: null, error: 'Your Cloudflare API token does not have permission to access Redirect Rules (Rulesets).' },
+        { status: 200 }
+      );
+    }
     console.error('Error fetching redirect ruleset:', error);
     return NextResponse.json(
       { error: error.message || 'Failed to fetch redirect ruleset' },
