@@ -254,18 +254,128 @@ export async function GET(
       throw new Error(errMsg);
     }
 
-    const zonesData = result.data?.viewer?.zones?.[0];
-    const rawHistory = zonesData?.[datasetName] || [];
+    // Cloudflare httpRequestsAdaptiveGroups limits query time span to strictly <= 24 hours (1d).
+    // We set span to 23 hours 55 minutes (23.9h) to guarantee datetime_leq - datetime_geq < 1d.
+    const MAX_ADAPTIVE_SPAN_MS = 23 * 60 * 60 * 1000 + 55 * 60 * 1000; // 23h 55m
+    const adaptiveTimeAgoMs = Math.min(timeAgoMs, MAX_ADAPTIVE_SPAN_MS);
 
-    // Map history to a clean structure
-    const history = rawHistory.map((item: any) => ({
-      datetime: item.dimensions?.[dimensionField] || '',
-      requests: item.sum?.requests || 0,
-      bytes: item.sum?.bytes || 0,
-      cachedRequests: item.sum?.cachedRequests || 0,
-      cachedBytes: item.sum?.cachedBytes || 0,
-      threats: item.sum?.threats || 0,
-    }));
+    const adaptiveDatetimeGeq = new Date(Date.now() - adaptiveTimeAgoMs).toISOString();
+    const adaptiveDatetimeLeq = new Date().toISOString();
+
+    // Build filter object specifically for httpRequestsAdaptiveGroups
+    const adaptiveFilterObj: any = {
+      datetime_geq: adaptiveDatetimeGeq,
+      datetime_leq: adaptiveDatetimeLeq,
+    };
+
+    if (Array.isArray(parsedFilters)) {
+      for (const item of parsedFilters) {
+        const filter = normalizeFilter(item);
+        if (!filter || filter.values.length === 0) continue;
+        const { name, op, values } = filter;
+        const firstVal = values[0];
+
+        if (name === 'clientIP') {
+          if (op === 'neq') adaptiveFilterObj.clientIP_neq = firstVal;
+          else if (op === 'in') adaptiveFilterObj.clientIP_in = values;
+          else adaptiveFilterObj.clientIP = firstVal;
+        } else if (name === 'clientRequestHTTPHost' || name === 'host') {
+          if (op === 'neq') adaptiveFilterObj.clientRequestHTTPHost_neq = firstVal;
+          else if (op === 'in') adaptiveFilterObj.clientRequestHTTPHost_in = values;
+          else adaptiveFilterObj.clientRequestHTTPHost = firstVal;
+        } else if (name === 'clientCountryName' || name === 'country') {
+          if (op === 'neq') adaptiveFilterObj.clientCountryName_neq = firstVal.toUpperCase();
+          else if (op === 'in') adaptiveFilterObj.clientCountryName_in = values.map(s => s.toUpperCase());
+          else adaptiveFilterObj.clientCountryName = firstVal.toUpperCase();
+        } else if (name === 'clientRequestPath' || name === 'path') {
+          if (op === 'neq') adaptiveFilterObj.clientRequestPath_neq = firstVal;
+          else if (op === 'starts_with') adaptiveFilterObj.clientRequestPath_startswith = firstVal;
+          else if (op === 'in') adaptiveFilterObj.clientRequestPath_in = values;
+          else adaptiveFilterObj.clientRequestPath = firstVal;
+        }
+      }
+    }
+
+    const zonesData = result.data?.viewer?.zones?.[0];
+    let history: Array<{
+      datetime: string;
+      requests: number;
+      bytes: number;
+      cachedRequests: number;
+      cachedBytes: number;
+      threats: number;
+    }> = [];
+
+    const hasActiveFilters = Array.isArray(parsedFilters) && parsedFilters.length > 0;
+
+    if (hasActiveFilters) {
+      // Query httpRequestsAdaptiveGroups for filtered timeseries so main charts update with selected filters
+      try {
+        const filteredTsQuery = `
+          query GetFilteredTs($zoneTag: String, $filter: HttpRequestsAdaptiveGroupsFilter_InputObject) {
+            viewer {
+              zones(filter: { zoneTag: $zoneTag }) {
+                httpRequestsAdaptiveGroups(
+                  limit: 100,
+                  filter: $filter,
+                  orderBy: [datetime_ASC]
+                ) {
+                  dimensions {
+                    datetime
+                  }
+                  count
+                  sum {
+                    edgeResponseBytes
+                  }
+                }
+              }
+            }
+          }
+        `;
+
+        const tsRes = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${decryptedToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            query: filteredTsQuery,
+            variables: {
+              zoneTag: zoneId,
+              filter: adaptiveFilterObj,
+            },
+          }),
+        });
+
+        const tsJson = await tsRes.json();
+        const tsList = tsJson.data?.viewer?.zones?.[0]?.httpRequestsAdaptiveGroups;
+        if (Array.isArray(tsList) && tsList.length > 0) {
+          history = tsList.map((item: any) => ({
+            datetime: item.dimensions?.datetime || '',
+            requests: item.count || 0,
+            bytes: item.sum?.edgeResponseBytes || 0,
+            cachedRequests: 0,
+            cachedBytes: 0,
+            threats: 0,
+          }));
+        }
+      } catch (tsErr) {
+        console.warn('Filtered timeseries query failed, falling back to standard timeseries:', tsErr);
+      }
+    }
+
+    if (history.length === 0) {
+      const rawHistory = zonesData?.[datasetName] || [];
+      history = rawHistory.map((item: any) => ({
+        datetime: item.dimensions?.[dimensionField] || '',
+        requests: item.sum?.requests || 0,
+        bytes: item.sum?.bytes || 0,
+        cachedRequests: item.sum?.cachedRequests || 0,
+        cachedBytes: item.sum?.cachedBytes || 0,
+        threats: item.sum?.threats || 0,
+      }));
+    }
 
     // Calculate overall totals
     let totalRequests = 0;
@@ -325,48 +435,6 @@ export async function GET(
       countries: [],
       statusCodes: [],
     };
-
-    // Cloudflare httpRequestsAdaptiveGroups limits query time span to strictly <= 24 hours (1d).
-    // We set span to 23 hours 55 minutes (23.9h) to guarantee datetime_leq - datetime_geq < 1d.
-    const MAX_ADAPTIVE_SPAN_MS = 23 * 60 * 60 * 1000 + 55 * 60 * 1000; // 23h 55m
-    const adaptiveTimeAgoMs = Math.min(timeAgoMs, MAX_ADAPTIVE_SPAN_MS);
-
-    const adaptiveDatetimeGeq = new Date(Date.now() - adaptiveTimeAgoMs).toISOString();
-    const adaptiveDatetimeLeq = new Date().toISOString();
-
-    // Build filter object specifically for httpRequestsAdaptiveGroups
-    const adaptiveFilterObj: any = {
-      datetime_geq: adaptiveDatetimeGeq,
-      datetime_leq: adaptiveDatetimeLeq,
-    };
-
-    if (Array.isArray(parsedFilters)) {
-      for (const item of parsedFilters) {
-        const filter = normalizeFilter(item);
-        if (!filter || filter.values.length === 0) continue;
-        const { name, op, values } = filter;
-        const firstVal = values[0];
-
-        if (name === 'clientIP') {
-          if (op === 'neq') adaptiveFilterObj.clientIP_neq = firstVal;
-          else if (op === 'in') adaptiveFilterObj.clientIP_in = values;
-          else adaptiveFilterObj.clientIP = firstVal;
-        } else if (name === 'clientRequestHTTPHost' || name === 'host') {
-          if (op === 'neq') adaptiveFilterObj.clientRequestHTTPHost_neq = firstVal;
-          else if (op === 'in') adaptiveFilterObj.clientRequestHTTPHost_in = values;
-          else adaptiveFilterObj.clientRequestHTTPHost = firstVal;
-        } else if (name === 'clientCountryName' || name === 'country') {
-          if (op === 'neq') adaptiveFilterObj.clientCountryName_neq = firstVal.toUpperCase();
-          else if (op === 'in') adaptiveFilterObj.clientCountryName_in = values.map(s => s.toUpperCase());
-          else adaptiveFilterObj.clientCountryName = firstVal.toUpperCase();
-        } else if (name === 'clientRequestPath' || name === 'path') {
-          if (op === 'neq') adaptiveFilterObj.clientRequestPath_neq = firstVal;
-          else if (op === 'starts_with') adaptiveFilterObj.clientRequestPath_startswith = firstVal;
-          else if (op === 'in') adaptiveFilterObj.clientRequestPath_in = values;
-          else adaptiveFilterObj.clientRequestPath = firstVal;
-        }
-      }
-    }
 
     // 1. Fetch Top Source IPs (httpRequestsAdaptiveGroups -> firewallEventsAdaptiveGroups)
     try {

@@ -410,17 +410,22 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       value: val.trim(),
     };
 
-    setTrafficFilters(prev => [...prev, newFilter]);
+    const nextFilters = [...trafficFilters, newFilter];
+    setTrafficFilters(nextFilters);
+    fetchAnalytics(timeRange, nextFilters);
     setAddFilterModalOpen(false);
     setDraftValue('');
   };
 
   const handleRemoveFilter = (id: string) => {
-    setTrafficFilters(prev => prev.filter(f => f.id !== id));
+    const nextFilters = trafficFilters.filter(f => f.id !== id);
+    setTrafficFilters(nextFilters);
+    fetchAnalytics(timeRange, nextFilters);
   };
 
   const handleClearAllFilters = () => {
     setTrafficFilters([]);
+    fetchAnalytics(timeRange, []);
   };
 
   const handleQuickFilter = (field: string, value: string) => {
@@ -431,7 +436,9 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       operator: 'equals',
       value,
     };
-    setTrafficFilters(prev => [...prev, newFilter]);
+    const nextFilters = [...trafficFilters, newFilter];
+    setTrafficFilters(nextFilters);
+    fetchAnalytics(timeRange, nextFilters);
   };
 
   // Fetch SSL/TLS & Speed Settings
