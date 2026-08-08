@@ -9,6 +9,7 @@ import {
   Server, 
   Settings, 
   Shield, 
+  ShieldAlert,
   Activity, 
   RefreshCw, 
   Trash2, 
@@ -108,6 +109,96 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
   const [draftField, setDraftField] = useState<string>('clientIP');
   const [draftOperator, setDraftOperator] = useState<string>('equals');
   const [draftValue, setDraftValue] = useState<string>('');
+
+  // Auto-Block Anti-Bot States
+  const [autoBlockSettings, setAutoBlockSettings] = useState<{
+    enabled: number;
+    action_mode: 'block' | 'managed_challenge' | 'js_challenge' | 'challenge';
+    max_requests: number;
+    max_percent: number;
+    window_minutes: number;
+    scan_interval_minutes: number;
+  }>({
+    enabled: 0,
+    action_mode: 'block',
+    max_requests: 200,
+    max_percent: 15.0,
+    window_minutes: 5,
+    scan_interval_minutes: 5,
+  });
+  const [autoBlockLogs, setAutoBlockLogs] = useState<Array<any>>([]);
+  const [autoBlockModalOpen, setAutoBlockModalOpen] = useState(false);
+  const [autoBlockLoading, setAutoBlockLoading] = useState(false);
+  const [autoBlockScanning, setAutoBlockScanning] = useState(false);
+  const [autoBlockMsg, setAutoBlockMsg] = useState('');
+
+  const fetchAutoBlockData = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/auto-block`);
+      const data = await res.json();
+      if (res.ok && data.settings) {
+        setAutoBlockSettings(data.settings);
+        setAutoBlockLogs(data.logs || []);
+      }
+    } catch (e) {
+      console.warn('Could not fetch auto-block settings:', e);
+    }
+  }, [zoneId]);
+
+  const handleSaveAutoBlockSettings = async (newSettings: Partial<typeof autoBlockSettings>) => {
+    setAutoBlockLoading(true);
+    setAutoBlockMsg('');
+    try {
+      const merged = { ...autoBlockSettings, ...newSettings };
+      const res = await fetch(`/api/cf/zones/${zoneId}/auto-block`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'save_settings',
+          ...merged,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to save settings');
+      setAutoBlockSettings(data.settings);
+      setAutoBlockMsg('Saved Auto-Block settings successfully!');
+      setTimeout(() => setAutoBlockMsg(''), 3000);
+    } catch (err: any) {
+      setAutoBlockMsg(`Error: ${err.message}`);
+    } finally {
+      setAutoBlockLoading(false);
+    }
+  };
+
+  const handleScanAndBlockNow = async () => {
+    setAutoBlockScanning(true);
+    setAutoBlockMsg('');
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/auto-block`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'scan_now' }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to execute scan');
+
+      const blockedCount = data.result?.blockedCount || 0;
+      if (data.logs) setAutoBlockLogs(data.logs);
+
+      setAutoBlockMsg(
+        blockedCount > 0
+          ? `Scanned & blocked ${blockedCount} abnormal IP(s)!`
+          : 'Scanned: No abnormal IP exceeded thresholds.'
+      );
+      fetchIpRules();
+      fetchAnalytics(timeRange, trafficFilters);
+      setTimeout(() => setAutoBlockMsg(''), 5000);
+    } catch (err: any) {
+      setAutoBlockMsg(`Scan error: ${err.message}`);
+    } finally {
+      setAutoBlockScanning(false);
+    }
+  };
 
   const FILTER_FIELD_OPTIONS = [
     { id: 'clientIP', label: 'Source IP / Client IP' },
@@ -780,8 +871,9 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
     if (activeTab === 'analytics') {
       fetchAnalytics(timeRange, trafficFilters);
       fetchSecurityLevel();
+      fetchAutoBlockData();
     }
-  }, [activeTab, timeRange, trafficFilters, fetchAnalytics, fetchSecurityLevel]);
+  }, [activeTab, timeRange, trafficFilters, fetchAnalytics, fetchSecurityLevel, fetchAutoBlockData]);
 
   // Toggle Development Mode
   const handleToggleDevMode = async () => {
@@ -2729,19 +2821,40 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                     </p>
                   </div>
                   
-                  <button
-                    onClick={() => {
-                      setIpAccessValue('');
-                      setIpAccessNotes('');
-                      setIpAccessMode('block');
-                      setIpAccessTarget('ip');
-                      setIpAccessModalOpen(true);
-                    }}
-                    className="flex items-center gap-1 bg-zinc-950 border border-zinc-800 hover:border-orange-500/30 text-zinc-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5 text-orange-500" />
-                    <span>Add IP Rule</span>
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      onClick={handleScanAndBlockNow}
+                      disabled={autoBlockScanning}
+                      className="flex items-center gap-1 px-3 py-1.5 bg-orange-500/10 hover:bg-orange-500/20 text-orange-400 border border-orange-500/30 rounded-lg text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
+                      title="Scan Top IPs against abnormal traffic thresholds immediately"
+                    >
+                      <Zap className={`w-3.5 h-3.5 ${autoBlockScanning ? 'animate-spin' : ''}`} />
+                      <span>{autoBlockScanning ? 'Scanning...' : 'Quét ngay'}</span>
+                    </button>
+
+                    <button
+                      onClick={() => setAutoBlockModalOpen(true)}
+                      className="flex items-center gap-1 px-3 py-1.5 bg-zinc-950 border border-zinc-800 hover:border-zinc-700 text-zinc-300 rounded-lg text-xs font-semibold transition-all cursor-pointer"
+                      title="Configure Auto Anti-Scraper & Anti-Bot Protection"
+                    >
+                      <ShieldAlert className="w-3.5 h-3.5 text-orange-400" />
+                      <span>Auto-Block</span>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        setIpAccessValue('');
+                        setIpAccessNotes('');
+                        setIpAccessMode('block');
+                        setIpAccessTarget('ip');
+                        setIpAccessModalOpen(true);
+                      }}
+                      className="flex items-center gap-1 bg-zinc-950 border border-zinc-800 hover:border-orange-500/30 text-zinc-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-orange-500" />
+                      <span>Add IP Rule</span>
+                    </button>
+                  </div>
                 </div>
 
                 {ipAccessRulesLoading ? (
@@ -2783,6 +2896,12 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                                 }`}>
                                   {rule.mode.replace('_', ' ')}
                                 </span>
+                                {rule.notes?.includes('[Auto-Block]') && (
+                                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border bg-orange-500/10 border-orange-500/30 text-orange-400 flex items-center gap-1">
+                                    <Zap className="w-2.5 h-2.5" />
+                                    <span>Auto-Block</span>
+                                  </span>
+                                )}
                                 <span className="font-mono text-xs font-bold text-zinc-200">
                                   {rule.configuration?.value}
                                 </span>
@@ -3774,12 +3893,49 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-2">
                     {/* Top Source IPs Card */}
                     <div className="bg-zinc-900/40 border border-zinc-850 p-5 rounded-2xl flex flex-col gap-4">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <Server className="w-4 h-4 text-blue-400" />
-                          <h4 className="font-bold text-xs text-zinc-300 uppercase tracking-wider">Top Source IPs</h4>
+                      <div className="flex flex-col gap-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Server className="w-4 h-4 text-blue-400" />
+                            <h4 className="font-bold text-xs text-zinc-300 uppercase tracking-wider">Top Source IPs</h4>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-semibold border ${
+                                autoBlockSettings.enabled
+                                  ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                                  : 'bg-zinc-800/50 text-zinc-500 border-zinc-800'
+                              }`}
+                            >
+                              {autoBlockSettings.enabled ? '🟢 Auto-Protect On' : '⚪ Off'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              onClick={handleScanAndBlockNow}
+                              disabled={autoBlockScanning}
+                              className="flex items-center gap-1 px-2 py-1 bg-orange-500/10 hover:bg-orange-500/20 text-orange-400 border border-orange-500/30 rounded-lg text-[10px] font-semibold transition-all cursor-pointer disabled:opacity-50"
+                              title="Scan Top IPs against abnormal traffic thresholds immediately"
+                            >
+                              <Zap className={`w-3 h-3 ${autoBlockScanning ? 'animate-spin' : ''}`} />
+                              <span>{autoBlockScanning ? 'Scanning...' : 'Quét ngay'}</span>
+                            </button>
+
+                            <button
+                              onClick={() => setAutoBlockModalOpen(true)}
+                              className="flex items-center gap-1 px-2 py-1 bg-zinc-800/70 hover:bg-zinc-750 text-zinc-300 border border-zinc-700/60 rounded-lg text-[10px] font-semibold transition-all cursor-pointer"
+                              title="Configure Auto Anti-Scraper & Anti-Bot Protection"
+                            >
+                              <ShieldAlert className="w-3 h-3 text-orange-400" />
+                              <span>Setting</span>
+                            </button>
+                          </div>
                         </div>
-                        <span className="text-[10px] text-zinc-500 font-mono">Requests</span>
+
+                        {autoBlockMsg && (
+                          <div className="px-2.5 py-1 bg-orange-500/10 border border-orange-500/20 rounded-lg text-[11px] text-orange-300 font-medium">
+                            {autoBlockMsg}
+                          </div>
+                        )}
                       </div>
 
                       {analyticsData.topBreakdowns?.clientIPs?.length > 0 ? (
@@ -4998,6 +5154,173 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Auto-Block Anti-Bot Settings & Audit Log Modal */}
+      {autoBlockModalOpen && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-md z-50 flex items-center justify-center p-4">
+          <div className="bg-zinc-900 border border-zinc-800 w-full max-w-2xl rounded-2xl p-6 shadow-2xl flex flex-col gap-6 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-orange-500/10 border border-orange-500/20 rounded-xl text-orange-400">
+                  <ShieldAlert className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-sm text-zinc-100">Auto Anti-Scraper & Anti-DDoS Bot Protection</h3>
+                  <p className="text-xs text-zinc-400">Tự động kiểm tra Top IP truy cập bất thường và chèn vào Cloudflare Firewall Rules</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setAutoBlockModalOpen(false)}
+                className="p-1 text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {autoBlockMsg && (
+              <div className="px-3 py-2 bg-orange-500/10 border border-orange-500/20 rounded-xl text-xs text-orange-300 font-medium">
+                {autoBlockMsg}
+              </div>
+            )}
+
+            {/* Configuration Controls */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-zinc-950/60 p-4 rounded-xl border border-zinc-850">
+              {/* Toggle Switch */}
+              <div className="col-span-full flex items-center justify-between pb-3 border-b border-zinc-850">
+                <div>
+                  <span className="text-xs font-bold text-zinc-200 block">Kích hoạt Tự động Bảo vệ</span>
+                  <span className="text-[11px] text-zinc-500">Tự động quét ngầm và chặn IP vượt ngưỡng</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSaveAutoBlockSettings({ enabled: autoBlockSettings.enabled ? 0 : 1 })}
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
+                    autoBlockSettings.enabled ? 'bg-emerald-500' : 'bg-zinc-800'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                      autoBlockSettings.enabled ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {/* Action Mode */}
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-zinc-400">Hành động khi phát hiện (Action Mode)</label>
+                <select
+                  value={autoBlockSettings.action_mode}
+                  onChange={(e: any) => setAutoBlockSettings(prev => ({ ...prev, action_mode: e.target.value }))}
+                  className="bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-orange-500 cursor-pointer"
+                >
+                  <option value="block">Chặn trực tiếp (Block)</option>
+                  <option value="managed_challenge">Managed Challenge (Khuyên dùng)</option>
+                  <option value="js_challenge">JS Challenge</option>
+                  <option value="challenge">Interactive Challenge (CAPTCHA)</option>
+                </select>
+              </div>
+
+              {/* Time Window */}
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-zinc-400">Cửa sổ thời gian kiểm tra (Window)</label>
+                <select
+                  value={autoBlockSettings.window_minutes}
+                  onChange={(e: any) => setAutoBlockSettings(prev => ({ ...prev, window_minutes: Number(e.target.value) }))}
+                  className="bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-orange-500 cursor-pointer"
+                >
+                  <option value={1}>1 Phút gần nhất</option>
+                  <option value={5}>5 Phút gần nhất</option>
+                  <option value={15}>15 Phút gần nhất</option>
+                  <option value={30}>30 Phút gần nhất</option>
+                </select>
+              </div>
+
+              {/* Max Requests Threshold */}
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-zinc-400">Ngưỡng Request tối đa / IP (Requests Limit)</label>
+                <input
+                  type="number"
+                  value={autoBlockSettings.max_requests}
+                  onChange={(e) => setAutoBlockSettings(prev => ({ ...prev, max_requests: Number(e.target.value) }))}
+                  placeholder="e.g. 200"
+                  className="bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-orange-500 font-mono"
+                />
+                <span className="text-[10px] text-zinc-500">Đặt 0 nếu muốn tắt điều kiện số lượng request</span>
+              </div>
+
+              {/* Max Traffic Share % Threshold */}
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-zinc-400">Ngưỡng Tỷ lệ % lưu lượng / IP (Traffic Share %)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  value={autoBlockSettings.max_percent}
+                  onChange={(e) => setAutoBlockSettings(prev => ({ ...prev, max_percent: Number(e.target.value) }))}
+                  placeholder="e.g. 15.0"
+                  className="bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-orange-500 font-mono"
+                />
+                <span className="text-[10px] text-zinc-500">Ví dụ: 15% tổng request của site trong window</span>
+              </div>
+
+              <div className="col-span-full flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => handleSaveAutoBlockSettings(autoBlockSettings)}
+                  disabled={autoBlockLoading}
+                  className="flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 text-xs font-semibold rounded-xl disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  {autoBlockLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Lưu cấu hình Auto-Block</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Auto-Block Audit Log Table */}
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-bold text-zinc-300 uppercase tracking-wider">Nhật ký Chặn tự động (Audit Log)</h4>
+                <span className="text-[10px] text-zinc-500 font-mono">{autoBlockLogs.length} ghi nhận gần nhất</span>
+              </div>
+
+              {autoBlockLogs.length > 0 ? (
+                <div className="border border-zinc-850 rounded-xl overflow-hidden max-h-60 overflow-y-auto">
+                  <table className="w-full text-left text-xs font-mono">
+                    <thead className="bg-zinc-950 text-zinc-400 border-b border-zinc-850 text-[11px]">
+                      <tr>
+                        <th className="px-3 py-2">Thời gian</th>
+                        <th className="px-3 py-2">Địa chỉ IP</th>
+                        <th className="px-3 py-2">Requests</th>
+                        <th className="px-3 py-2">Tỷ lệ %</th>
+                        <th className="px-3 py-2">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-850/60 text-zinc-300">
+                      {autoBlockLogs.map((log: any) => (
+                        <tr key={log.id} className="hover:bg-zinc-850/30 transition-colors">
+                          <td className="px-3 py-2 text-[11px] text-zinc-400 whitespace-nowrap">{new Date(log.created_at).toLocaleString()}</td>
+                          <td className="px-3 py-2 font-bold text-orange-400">{log.ip_address}</td>
+                          <td className="px-3 py-2">{log.requests_count?.toLocaleString()}</td>
+                          <td className="px-3 py-2 text-emerald-400">{log.traffic_percent ? `${log.traffic_percent.toFixed(1)}%` : '-'}</td>
+                          <td className="px-3 py-2">
+                            <span className="px-1.5 py-0.5 rounded text-[10px] uppercase font-bold bg-red-500/10 text-red-400 border border-red-500/20">
+                              {log.action_taken}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="py-6 text-center text-xs text-zinc-600 border border-dashed border-zinc-850 rounded-xl">
+                  Chưa có lịch sử tự động chặn nào
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

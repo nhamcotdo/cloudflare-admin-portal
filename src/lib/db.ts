@@ -70,15 +70,28 @@ export function getDb(): Promise<Database> {
         FOREIGN KEY (from_user_id) REFERENCES users (id) ON DELETE CASCADE,
         FOREIGN KEY (to_user_id) REFERENCES users (id) ON DELETE CASCADE
       );
-      CREATE TABLE IF NOT EXISTS audit_logs (
+      CREATE TABLE IF NOT EXISTS auto_block_settings (
+        zone_id TEXT PRIMARY KEY,
+        enabled INTEGER DEFAULT 0,
+        action_mode TEXT DEFAULT 'block',
+        max_requests INTEGER DEFAULT 200,
+        max_percent REAL DEFAULT 15.0,
+        window_minutes INTEGER DEFAULT 5,
+        scan_interval_minutes INTEGER DEFAULT 5,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (zone_id) REFERENCES zones (id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS auto_block_logs (
         id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL,
-        username TEXT NOT NULL,
-        action TEXT NOT NULL,
-        details TEXT,
-        ip_address TEXT,
+        zone_id TEXT NOT NULL,
+        ip_address TEXT NOT NULL,
+        requests_count INTEGER NOT NULL,
+        traffic_percent REAL DEFAULT 0.0,
+        action_taken TEXT NOT NULL,
+        reason TEXT,
+        rule_id TEXT,
         created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+        FOREIGN KEY (zone_id) REFERENCES zones (id) ON DELETE CASCADE
       );
     `);
 
