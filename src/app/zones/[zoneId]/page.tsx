@@ -190,6 +190,7 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
           ? `Scanned & blocked ${blockedCount} abnormal IP(s)!`
           : 'Scanned: No abnormal IP exceeded thresholds.'
       );
+      fetchRulesets();
       fetchIpRules();
       fetchAnalytics(timeRange, trafficFilters);
       setTimeout(() => setAutoBlockMsg(''), 5000);

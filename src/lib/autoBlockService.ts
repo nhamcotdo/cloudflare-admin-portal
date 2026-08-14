@@ -1,5 +1,6 @@
 import { getDb } from './db';
-import { getCloudflareClient } from './cfClient';
+import { decrypt } from './encryption';
+import Cloudflare from 'cloudflare';
 import crypto from 'crypto';
 
 export interface AutoBlockSettings {
@@ -33,6 +34,24 @@ export const DEFAULT_SETTINGS: Omit<AutoBlockSettings, 'zone_id'> = {
   window_minutes: 5,
   scan_interval_minutes: 5,
 };
+
+const WAF_RULE_NAME = 'Auto block IP';
+const WAF_PHASE = 'http_request_firewall_custom';
+
+/**
+ * Helper to extract IP addresses from a Cloudflare WAF rule expression
+ */
+function extractIpsFromExpression(expression: string): Set<string> {
+  const ips = new Set<string>();
+  if (!expression) return ips;
+  // Match IPv4 addresses
+  const ipv4Regex = /\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b/g;
+  const matches = expression.match(ipv4Regex);
+  if (matches) {
+    matches.forEach((ip) => ips.add(ip.trim()));
+  }
+  return ips;
+}
 
 /**
  * Retrieve Auto-Block settings for a zone
@@ -113,11 +132,49 @@ export async function getAutoBlockLogs(zoneId: string, limit = 50): Promise<Auto
 }
 
 /**
- * Execute Auto-Block check for a specific zone
+ * Get WAF Custom Ruleset (phase http_request_firewall_custom)
+ */
+async function getWafCustomRuleset(client: any, zoneId: string) {
+  try {
+    const rulesets = await client.rulesets.list({ zone_id: zoneId });
+    for await (const r of rulesets) {
+      if (r.phase === WAF_PHASE && r.kind === 'zone') {
+        return await client.rulesets.get(r.id, { zone_id: zoneId });
+      }
+    }
+  } catch (err) {
+    console.warn('Could not fetch WAF custom ruleset:', err);
+  }
+  return null;
+}
+
+
+
+/**
+ * Get Cloudflare client for a zone directly from DB without requiring a user session
+ */
+export async function getCloudflareClientForZone(zoneId: string) {
+  const db = await getDb();
+  const tokenRow = await db.get(
+    `SELECT t.id, t.token, z.name as zone_name FROM tokens t
+     JOIN zones z ON t.id = z.token_id
+     WHERE z.id = ? LIMIT 1`,
+    [zoneId]
+  );
+  if (!tokenRow) {
+    throw new Error(`No Cloudflare API token found for zone ID ${zoneId}`);
+  }
+  const decryptedToken = decrypt(tokenRow.token);
+  const client = new Cloudflare({ apiToken: decryptedToken });
+  return { client, decryptedToken, zoneName: tokenRow.zone_name };
+}
+
+/**
+ * Execute Auto-Block check for a specific zone using Security WAF Custom Rules
  */
 export async function runAutoBlockCheck(zoneId: string, manualUser?: string) {
   const settings = await getAutoBlockSettings(zoneId);
-  const { client, decryptedToken } = await getCloudflareClient(undefined, zoneId, 'rules');
+  const { client, decryptedToken, zoneName } = await getCloudflareClientForZone(zoneId);
 
   const nowMs = Date.now();
   const windowMs = settings.window_minutes * 60 * 1000;
@@ -164,28 +221,30 @@ export async function runAutoBlockCheck(zoneId: string, manualUser?: string) {
   const ipList: Array<{ count: number; dimensions?: { clientIP?: string } }> =
     ipJson.data?.viewer?.zones?.[0]?.httpRequestsAdaptiveGroups || [];
 
-  // Calculate total requests in this window across all top IPs
   const totalWindowRequests = ipList.reduce((acc, curr) => acc + (curr.count || 0), 0);
 
-  // 2. Fetch existing Firewall Access Rules to prevent duplicate blocking
-  const existingRules = new Set<string>();
-  try {
-    const listResponse = await client.firewall.accessRules.list({ zone_id: zoneId });
-    for await (const rule of listResponse) {
-      if (rule.configuration && rule.configuration.target === 'ip' && rule.configuration.value) {
-        existingRules.add(rule.configuration.value.toLowerCase().trim());
-      }
-    }
-  } catch (err) {
-    console.warn('Could not list existing firewall rules for duplication check:', err);
+  // 2. Fetch WAF Custom Ruleset (phase http_request_firewall_custom)
+  const ruleset = await getWafCustomRuleset(client, zoneId);
+  const currentRules: any[] = ruleset ? ruleset.rules || [] : [];
+
+  // Look for existing rule named "Auto block IP"
+  const existingRuleIndex = currentRules.findIndex(
+    (r) => r.description && r.description.trim().toLowerCase() === WAF_RULE_NAME.toLowerCase()
+  );
+
+  const existingBlockedIpsSet = new Set<string>();
+
+  if (existingRuleIndex !== -1) {
+    const existingRule = currentRules[existingRuleIndex];
+    const parsedIps = extractIpsFromExpression(existingRule.expression || '');
+    parsedIps.forEach((ip) => existingBlockedIpsSet.add(ip));
   }
 
-  const blockedResults: Array<{
+  const newlyBlockedIpsList: Array<{
     ip: string;
     requests: number;
     percent: number;
     reason: string;
-    ruleId: string;
   }> = [];
 
   const db = await getDb();
@@ -196,8 +255,8 @@ export async function runAutoBlockCheck(zoneId: string, manualUser?: string) {
     const count = item.count || 0;
     if (!ip || ip === '0.0.0.0' || count <= 0) continue;
 
-    // Check if IP is already in existing Cloudflare access rules
-    if (existingRules.has(ip.toLowerCase())) continue;
+    // Check if IP is already in existing "Auto block IP" WAF rule expression
+    if (existingBlockedIpsSet.has(ip)) continue;
 
     const percent = totalWindowRequests > 0 ? (count / totalWindowRequests) * 100 : 0;
 
@@ -216,51 +275,102 @@ export async function runAutoBlockCheck(zoneId: string, manualUser?: string) {
 
     if (isAbnormal) {
       const reasonText = reasons.join(' & ');
-      const noteText = `[Auto-Block] ${reasonText} in ${settings.window_minutes}m${manualUser ? ` (Triggered by ${manualUser})` : ''}`;
+      existingBlockedIpsSet.add(ip);
+      newlyBlockedIpsList.push({
+        ip,
+        requests: count,
+        percent,
+        reason: reasonText,
+      });
+    }
+  }
 
-      try {
-        // Call Cloudflare API to insert Firewall Access Rule
-        const createdRule: any = await client.firewall.accessRules.create({
-          zone_id: zoneId,
-          mode: settings.action_mode,
-          configuration: {
-            target: 'ip',
-            value: ip,
-          },
-          notes: noteText,
-        });
+  // 4. Update or Create WAF Custom Rule if new IPs were flagged
+  const blockedResults: Array<{
+    ip: string;
+    requests: number;
+    percent: number;
+    reason: string;
+    ruleId: string;
+  }> = [];
 
-        const ruleId = createdRule?.id || createdRule?.result?.id || 'auto-rule';
+  if (newlyBlockedIpsList.length > 0) {
+    const allIpsArray = Array.from(existingBlockedIpsSet);
+    const ipListStr = allIpsArray.map((ip) => `"${ip}"`).join(' ');
+    const newExpression = `ip.src in {${ipListStr}}`;
 
-        // Log entry to local database
-        const logId = crypto.randomUUID();
-        await db.run(
-          `INSERT INTO auto_block_logs (
-            id, zone_id, ip_address, requests_count, traffic_percent, action_taken, reason, rule_id, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
-          [
-            logId,
-            zoneId,
-            ip,
-            count,
-            percent,
-            settings.action_mode,
-            reasonText,
-            ruleId,
-          ]
-        );
+    const updatedRules = [...currentRules];
 
-        existingRules.add(ip.toLowerCase());
-        blockedResults.push({
-          ip,
-          requests: count,
-          percent,
-          reason: reasonText,
+    if (existingRuleIndex !== -1) {
+      const existingRule = updatedRules[existingRuleIndex];
+      updatedRules[existingRuleIndex] = {
+        ...existingRule,
+        expression: newExpression,
+        action: settings.action_mode || 'block',
+        enabled: true,
+        description: WAF_RULE_NAME,
+      };
+    } else {
+      updatedRules.push({
+        expression: newExpression,
+        action: settings.action_mode || 'block',
+        enabled: true,
+        description: WAF_RULE_NAME,
+      });
+    }
+
+    // Clean rules array before sending to Cloudflare API (remove read-only properties)
+    const cleanRules = updatedRules.map((r) => {
+      const { id, version, last_updated, ref, ...cleanRule } = r as any;
+      return cleanRule;
+    });
+
+    let deployedRulesetResult: any;
+    if (ruleset) {
+      deployedRulesetResult = await client.rulesets.update(ruleset.id, {
+        zone_id: zoneId,
+        rules: cleanRules,
+      });
+    } else {
+      deployedRulesetResult = await client.rulesets.create({
+        zone_id: zoneId,
+        name: 'WAF Custom Rules',
+        description: 'Zone WAF custom firewall rules',
+        kind: 'zone',
+        phase: WAF_PHASE,
+        rules: cleanRules,
+      });
+    }
+
+    const ruleId =
+      deployedRulesetResult?.id || ruleset?.id || 'waf-auto-block-rule';
+
+    // Insert audit log entries for newly blocked IPs
+    for (const item of newlyBlockedIpsList) {
+      const logId = crypto.randomUUID();
+      await db.run(
+        `INSERT INTO auto_block_logs (
+          id, zone_id, ip_address, requests_count, traffic_percent, action_taken, reason, rule_id, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+        [
+          logId,
+          zoneId,
+          item.ip,
+          item.requests,
+          item.percent,
+          settings.action_mode || 'block',
+          item.reason,
           ruleId,
-        });
-      } catch (createErr: any) {
-        console.error(`Failed to auto-block IP ${ip}:`, createErr);
-      }
+        ]
+      );
+
+      blockedResults.push({
+        ip: item.ip,
+        requests: item.requests,
+        percent: item.percent,
+        reason: item.reason,
+        ruleId,
+      });
     }
   }
 

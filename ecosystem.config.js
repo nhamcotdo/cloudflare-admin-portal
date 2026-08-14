@@ -1,21 +1,28 @@
 module.exports = {
   apps: [
     {
-      name: 'cloudflare-admin-portal',
+      name: 'cf-admin-portal',
       script: 'node_modules/next/dist/bin/next',
       args: 'start',
-      instances: '1',
-      exec_mode: 'cluster',
+      instances: 1,
+      autorestart: true,
       watch: false,
       max_memory_restart: '1G',
-      env_production: {
+      env: {
         NODE_ENV: 'production',
         PORT: 3000,
       },
-      env_development: {
-        NODE_ENV: 'development',
-        PORT: 3000,
-      }
-    }
-  ]
+    },
+    {
+      name: 'cf-auto-block-cron',
+      script: 'scripts/auto-block-runner.js',
+      cron_restart: '*/10 * * * *',
+      autorestart: false,
+      exec_mode: 'fork',
+      watch: false,
+      env: {
+        NODE_ENV: 'production',
+      },
+    },
+  ],
 };
