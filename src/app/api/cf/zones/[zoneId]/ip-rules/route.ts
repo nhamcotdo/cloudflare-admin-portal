@@ -81,6 +81,16 @@ export async function POST(
       result = await client.firewall.accessRules.delete(ruleId, {
         zone_id: zoneId,
       });
+    } else if (action === 'bulk_delete') {
+      const ruleIds: string[] = Array.isArray(body.ruleIds) ? body.ruleIds : ruleId ? [ruleId] : [];
+      if (ruleIds.length === 0) {
+        return NextResponse.json({ error: 'ruleId or ruleIds array is required' }, { status: 400 });
+      }
+
+      const results = await Promise.allSettled(
+        ruleIds.map((id) => client.firewall.accessRules.delete(id, { zone_id: zoneId }))
+      );
+      result = results.map((r) => (r.status === 'fulfilled' ? r.value : { error: r.reason?.message }));
     } else {
       return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
     }

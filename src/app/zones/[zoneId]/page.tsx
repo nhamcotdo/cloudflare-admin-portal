@@ -274,6 +274,7 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
   const [selectedRulesToCopy, setSelectedRulesToCopy] = useState<string[]>([]);
   const [selectedCacheRuleIds, setSelectedCacheRuleIds] = useState<string[]>([]);
   const [selectedSecurityRuleIds, setSelectedSecurityRuleIds] = useState<string[]>([]);
+  const [selectedIpAccessRuleIds, setSelectedIpAccessRuleIds] = useState<string[]>([]);
 
   // Clone Rule Modal State
   const [allZones, setAllZones] = useState<ZoneInfo[]>([]);
@@ -830,6 +831,29 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
       fetchIpRules();
     } catch (err: any) {
       setError(err.message);
+    }
+  };
+
+  // Bulk Delete IP Access Rules
+  const handleIpAccessRuleBulkDelete = async (ruleIds: string[]) => {
+    if (!confirm(`Are you sure you want to delete ${ruleIds.length} IP Access Rule(s)?`)) return;
+    setIpAccessRulesLoading(true);
+    setError('');
+    try {
+      const res = await fetch(`/api/cf/zones/${zoneId}/ip-rules`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'bulk_delete', ruleIds }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to bulk delete IP access rules');
+      notifySuccess(`Deleted ${ruleIds.length} IP access rule(s)`);
+      setSelectedIpAccessRuleIds([]);
+      fetchIpRules();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setIpAccessRulesLoading(false);
     }
   };
 
@@ -2823,6 +2847,31 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                   </div>
                   
                   <div className="flex items-center gap-2 shrink-0">
+                    {ipAccessRules.length > 0 && (
+                      <button
+                        onClick={() => {
+                          if (selectedIpAccessRuleIds.length === ipAccessRules.length) {
+                            setSelectedIpAccessRuleIds([]);
+                          } else {
+                            setSelectedIpAccessRuleIds(ipAccessRules.map((r) => r.id).filter(Boolean));
+                          }
+                        }}
+                        className="bg-zinc-950 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-zinc-300 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer"
+                      >
+                        {selectedIpAccessRuleIds.length === ipAccessRules.length ? 'Deselect All' : 'Select All'}
+                      </button>
+                    )}
+
+                    {selectedIpAccessRuleIds.length > 0 && (
+                      <button
+                        onClick={() => handleIpAccessRuleBulkDelete(selectedIpAccessRuleIds)}
+                        className="flex items-center gap-1 bg-rose-950/35 border border-rose-900 hover:bg-rose-900/40 hover:border-rose-700 text-rose-200 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer animate-fade-in"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+                        <span>Delete ({selectedIpAccessRuleIds.length})</span>
+                      </button>
+                    )}
+
                     <button
                       onClick={handleScanAndBlockNow}
                       disabled={autoBlockScanning}
@@ -2886,7 +2935,21 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                           className="p-4 rounded-xl border bg-zinc-950/40 border-zinc-850 flex flex-col gap-2.5"
                         >
                           <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              <input
+                                type="checkbox"
+                                checked={selectedIpAccessRuleIds.includes(rule.id)}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedIpAccessRuleIds((prev) => [...prev, rule.id]);
+                                  } else {
+                                    setSelectedIpAccessRuleIds((prev) => prev.filter((id) => id !== rule.id));
+                                  }
+                                }}
+                                className="w-4 h-4 rounded border-zinc-800 bg-zinc-950 text-orange-500 focus:ring-0 focus:ring-offset-0 cursor-pointer shrink-0"
+                              />
+
+                              <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-2">
                                 <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${
                                   rule.mode === 'block'
@@ -2917,8 +2980,9 @@ export default function ZoneDetailsPage({ params }: { params: Promise<{ zoneId: 
                                 </p>
                               )}
                             </div>
-                            
-                            <button
+                          </div>
+                          
+                          <button
                               onClick={() => handleIpRuleDelete(rule.id)}
                               className="p-1.5 text-zinc-500 hover:text-rose-500 rounded hover:bg-zinc-900 transition-colors cursor-pointer shrink-0"
                               title="Delete rule"
